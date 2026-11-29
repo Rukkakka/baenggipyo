@@ -4,7 +4,8 @@
 
 - 정상: exit 0 이고 결과가 1건 이상
 - 고장: 응답 형식 오류·서버 거절(4xx·500)·내부 오류 같은 에러, 결과 0건, JSON 이 아닌 출력. 인기 노선이라 0건이면 사이트가 바뀐 것으로 본다.
-  출발 시각대 조건을 건 검색은 그 시각대 밖 항공권이 섞여도 고장이다 (네이버가 필터를 말없이 무시하게 된 것)
+  출발 시각대 조건을 건 검색은 그 시각대 밖 항공권이 섞여도 고장이다 (네이버가 필터를 말없이 무시하게 된 것).
+  네이버 국내선 같은 날 왕복은 가는 편 도착 전에 떠나는 오는 편이 섞여도 고장이다 (서버 필터 arrivalTypeTimeFilter 를 무시하게 된 것)
 - 확인 못 함: 봇 차단·요청 제한·네트워크 오류·서버 일시 오류(502·503 등)·검색 시간 초과·검색 직후 매진, 판매처가 모두 빠진 상세.
   사이트가 바뀐 것인지 알 수 없다
 
@@ -35,12 +36,14 @@ class Step:
         args: 인자. `{depart}`(오늘부터 DAYS_AHEAD 일 뒤), `{return}`(그 TRIP_DAYS 일 뒤), `{month}`(출발 달), `{id}`(바로 앞 검색 결과의
             첫 항공권 ID), `{return_id}`(바로 앞 네이버 국내선 왕복 검색의 오는 편 첫 ID)를 채운다.
         hours: `--depart-time`·`--return-time` 으로 건 출발 시각대 (시작 시, 끝 시). 차례로 첫·둘째 구간이고, 결과가 모두 그 안이어야 정상이다.
+        same_day: 같은 날 왕복이면 오는 편이 모두 가는 편 중 가장 이른 도착 뒤에 떠나야 정상이다.
     """
 
     label: str
     command: tuple[str, ...]
     args: tuple[str, ...]
     hours: tuple[tuple[int, int], ...] = ()
+    same_day: bool = False
 
 
 DAYS_AHEAD: int = 30
@@ -73,6 +76,10 @@ GROUPS: dict[str, tuple[Step, ...]] = {
              ('ICN', 'NRT', '--depart', '{depart}', '--depart-time', '06-12', '--limit', '5', '--brief'), hours=((6, 12),)),
         Step('국내선 왕복 검색 가는 편 06~12시·오는 편 18~24시', ('naver', 'search', 'flights'),
              ('GMP', 'CJU', *ROUND_TRIP_SEARCH, '--depart-time', '06-12', '--return-time', '18-24'), hours=((6, 12), (18, 24))),
+        # 서버 필터(arrivalTypeTimeFilter)라 키가 바뀌어 무시되면 결과는 그대로 나와 위 검색으로는 모른다.
+        # `--sort 출발시각` 은 두 방향 모두 이른 순이라(국내선 기본은 오는 편이 늦은 순이라 필터가 꺼져도 늦은 편만 와 못 잡는다) 필터가 꺼지면 이른 오는 편이 보이고, 가는 편도 서버 필터의 기준과 같은 이른 5편이다
+        Step('국내선 같은 날 왕복 김포↔제주', ('naver', 'search', 'flights'),
+             ('GMP', 'CJU', '--depart', '{depart}', '--return', '{depart}', '--sort', '출발시각', '--limit', '5', '--brief'), same_day=True),
         Step('국제선 달력 인천→도쿄', ('naver', 'calendar'), ('ICN', 'NRT', '--month', '{month}')),
         Step('국내선 달력 김포→제주', ('naver', 'calendar'), ('GMP', 'CJU', '--month', '{month}')),
         # 네이버 어디든지는 국제선 목적지만 준다
@@ -212,6 +219,28 @@ def _outside_hours(data: dict[str, object], hours: tuple[tuple[int, int], ...]) 
     return outside
 
 
+def _early_returns(data: dict[str, object]) -> int:
+    """같은 날 왕복에서 가는 편 중 가장 이른 도착보다 먼저 떠나는 오는 편 수. 방향이 둘이 아니거나 가는 편 도착 시각이 없으면 0.
+
+    같은 시각 출발은 세지 않는다. 서버 필터가 `{arrival_after}-23:59` 범위라 같은 분 출발은 서버가 주는 정상 편이다.
+    """
+    directions = _directions(data)
+    if len(directions) != 2:
+        return 0
+
+    def first_journey(item: object, key: str) -> str | None:
+        journeys = item.get('journeys') if isinstance(item, dict) else None
+        journey = journeys[0] if isinstance(journeys, list) and journeys else None
+        value = journey.get(key) if isinstance(journey, dict) else None
+        return value if isinstance(value, str) and len(value) >= 16 else None
+
+    arrivals = [value for item in directions[0] if (value := first_journey(item, 'arrival_at'))]
+    if not arrivals:
+        return 0
+    earliest = min(arrivals)
+    return sum(1 for item in directions[1] if (value := first_journey(item, 'departure_at')) and value < earliest)
+
+
 def _run_step(step: Step, values: dict[str, str]) -> tuple[str, str, dict[str, object] | None]:
     """(판정, 내용, stdout JSON)."""
     command = [*step.command, *(arg.format(**values) for arg in step.args)]
@@ -238,6 +267,9 @@ def _run_step(step: Step, values: dict[str, str]) -> tuple[str, str, dict[str, o
         outside = _outside_hours(data, step.hours) if step.hours else 0
         if outside:
             return BROKEN, f'출발 시각대 밖 항공권 {outside}건 (시간 필터가 무시됨)', data
+        early = _early_returns(data) if step.same_day else 0
+        if early:
+            return BROKEN, f'가는 편 도착 전에 떠나는 오는 편 {early}건 (같은 날 왕복 필터가 무시됨)', data
         if count:
             return OK, f'{count}건', data
         notes = data.get('notes')

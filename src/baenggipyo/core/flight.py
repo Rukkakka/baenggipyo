@@ -429,8 +429,8 @@ class SearchSummary(BaseModel):
         Field(description='구간')
     ]
     cabin: Annotated[
-        CabinClass,
-        Field(description='좌석 등급')
+        CabinClass | Literal['전체'],
+        Field(description='좌석 등급. 전체는 좌석 등급을 거르지 않고 찾은 것이다 (네이버 국내선 기본, 웹과 같다)')
     ]
     adults: Annotated[
         int,

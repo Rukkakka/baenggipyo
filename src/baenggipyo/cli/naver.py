@@ -189,7 +189,9 @@ def search_flights_command(
         legs = resolve_legs(client, raw_legs)
         if route_kind(legs) == 'domestic':
             # 웹 국내선 기본은 좌석 전체·출발시각순이다 (국제선은 일반석·가격순). 고르지 않은 값은 소스 웹 기본을 따른다
-            domestic = search_domestic_flights(client, legs, conditions=conditions, sort=sort_by or '가격', limit=limit)
+            if cabin is None:
+                conditions = conditions.model_copy(update={'all_cabins': True})
+            domestic = search_domestic_flights(client, legs, conditions=conditions, sort=sort_by, limit=limit)
             emit(domestic, pretty, notes=domestic.notes, brief=brief)
             return
         result = search_flights(client, legs, conditions=conditions, sort=sort_by or '가격', limit=limit)
