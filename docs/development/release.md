@@ -90,7 +90,7 @@ uv 0.13.7 은 Python 이 없는 컴퓨터에서 가장 새 버전(2026-11 기준
 `upgrade` 할 때 `main` 을 바로 받는다.
 한 줄 설치 스크립트(`scripts/install/`)도 `main` 에서 바로 받으므로 머지하는 즉시 적용되고, 릴리스 전의 PyPI 판도 다룬다 (예: `install-browser` 가 없으면 건너뛴다).
 
-1. 🧹 잡무 템플릿으로 이슈를 열고 `chore/release-0.2.0` 브랜치를 딴다 ([workflow.md](workflow.md)).
+1. 🧹 잡무 템플릿으로 이슈를 열고 `chore/release-0.2.0` 브랜치를 딴 뒤, 커밋하기 전에 빈 채로 push 한다 ([workflow.md](workflow.md) "모든 커밋은 이슈에서 시작한다" 2단계. 커밋과 함께 처음 올리면 릴리스 이슈에 커밋이 보이지 않는다).
 2. 한 커밋으로 아래 두 가지를 바꾼다.
    - `pyproject.toml` 의 `version` 을 올린다. `Unreleased` 에 `수정` 만 있으면 패치, 다른 분류가 하나라도 있으면
      작은 자리 (1.0 이후 `⚠️ 호환 깨짐` 은 앞자리).

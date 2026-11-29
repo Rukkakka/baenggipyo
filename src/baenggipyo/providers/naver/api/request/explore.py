@@ -12,8 +12,8 @@ from typing import Annotated
 COUNTRY_CODE_PATTERN: str = r'^[A-Z]{2}$'
 
 MIN_PRICES_BY_DESTINATION_QUERY: str = """
-query minPricesByDestination($departureLocationCode: String, $departureMonths: [String!], $isDomestic: Boolean, $isNonstop: Boolean, $size: Int, $tripDays: [Int!], $tripType: String, $countryCodes: [String!]) {
-  minPricesByDestination(departureLocationCode: $departureLocationCode, departureMonths: $departureMonths, isDomestic: $isDomestic, isNonstop: $isNonstop, size: $size, tripDays: $tripDays, tripType: $tripType, countryCodes: $countryCodes) {
+query minPricesByDestination($departureLocationCode: String, $departureMonths: [String!], $isDomestic: Boolean, $isNonstop: Boolean, $size: Int, $tripDays: [Int!], $tripType: String, $countryCodes: [String!], $duration: [Int!], $price: [Int!], $isMappable: Boolean) {
+  minPricesByDestination(departureLocationCode: $departureLocationCode, departureMonths: $departureMonths, isDomestic: $isDomestic, isNonstop: $isNonstop, size: $size, tripDays: $tripDays, tripType: $tripType, countryCodes: $countryCodes, duration: $duration, price: $price, isMappable: $isMappable) {
     destination {
       airportCode
       cityName
@@ -65,4 +65,16 @@ class NaverMinPricesByDestinationRequestPayloadModel(RequestModel):
     size: Annotated[
         int | None,
         Field(ge=1, description='목적지 수')
+    ] = None
+    duration: Annotated[
+        list[int] | None,
+        Field(description='소요시간 [최소, 최대] (시간). 웹 기본은 [1, 24] 로 24시간 넘는 목적지를 뺀다')
+    ] = None
+    price: Annotated[
+        list[int] | None,
+        Field(description='가격 [최소, 최대] (원). 웹 기본은 [10000, 3000000]')
+    ] = None
+    is_mappable: Annotated[
+        bool | None,
+        Field(description='지도에 놓을 수 있는 목적지만. 웹은 늘 true', alias='isMappable')
     ] = None

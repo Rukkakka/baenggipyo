@@ -69,8 +69,10 @@ from baenggipyo.providers.naver.service.common import (
     flight_number_of,
     hour_slots,
     incomplete_note,
+    is_ad_ota,
     no_sellers_error,
     partner_names,
+    price_sort_key,
     seller_type_of,
     trip_type_of,
     unwrap_graphql,
@@ -105,11 +107,20 @@ CABIN_LETTER_BY_LABEL: dict[CabinClass, str] = {
 }
 CABIN_BY_LETTER: dict[str, CabinClass] = {letter: label for label, letter in CABIN_LETTER_BY_LABEL.items()}
 # 국내선 가격순(minFare)은 카드 할인이 있어도 대표 가격 순이라 국제선처럼 더 받아 다시 세우지 않는다 (2026-11-01 김포↔제주 11/20·22 왕복
-# 50+50편: 카드 할인 있는 편 43·40편이 섞여도 price_per_adult_krw 가 오름차순)
+# 50+50편: 카드 할인 있는 편 43·40편이 섞여도 price_per_adult_krw 가 오름차순).
+# '합계' 는 서버 가격순(minFare)으로 받아 search_domestic_flights 가 모든 승객 합계(total_price_krw)로 다시 세운다
 DOMESTIC_SORT_BY_LABEL: dict[NaverFlightSort, dict[str, int]] = {
     '가격': {'minFare': 1},
     '출발시각': {'segment.departure.time': 1, 'minFare': 1},
     '소요시간': {'duration': 1, 'minFare': 1},
+    '합계': {'minFare': 1},
+}
+# --sort 를 주지 않았을 때의 웹 기본 정렬. 가는 편은 출발시각 빠른 순, 오는 편은 출발시각 늦은 순이다 (2026-11-28 새 브라우저로 김포↔제주 왕복을 열어
+# 웹이 보낸 첫 요청과 가는 편을 고른 뒤의 오는 편 요청을 읽었다). 웹 메뉴의 '출발시각 빠른 순' 은 두 방향 모두 segment.departure.time 1 이라
+# --sort 출발시각 은 오는 편도 빠른 순이다 (2026-11-29 _app 번들의 방향별 기본값 [DEPARTURE_ASC, DEPARTURE_DESC], 오는 편에서 고른 요청 sort1=depTime:asc)
+DOMESTIC_WEB_DEFAULT_SORT: dict[DomesticDirection, dict[str, int]] = {
+    'departure': {'segment.departure.time': 1, 'minFare': 1},
+    'arrival': {'segment.departure.time': -1, 'minFare': 1},
 }
 DIRECTION_LABELS: dict[DomesticDirection, DirectionLabel] = {
     'departure': '가는 편',
@@ -130,7 +141,7 @@ SEAT_CLASS_GONE_HINT: str = (
 # 국제선 ID 의 구간(service/flight.py 의 LEG_ID_PATTERN, 공항·도시 구분 글자 포함)과 모양이 달라 DOMESTIC_ 을 붙여 구분한다
 DOMESTIC_LEG_ID_PATTERN: str = r'[A-Z]{3}[A-Z]{3}\d{8}'
 DOMESTIC_FLIGHT_ID_PATTERN: re.Pattern[str] = re.compile(
-    r'^D-(?P<adults>\d)(?P<children>\d)(?P<infants>\d)-(?P<cabin>[YC])-'
+    r'^D-(?P<adults>\d)(?P<children>\d)(?P<infants>\d)-(?P<cabin>[YCA])-'
     rf'(?P<legs>{DOMESTIC_LEG_ID_PATTERN}(?:_{DOMESTIC_LEG_ID_PATTERN})?)~(?P<direction>departure|arrival)\.(?P<itinerary_id>[0-9A-Z]+)\.(?P<seat_class>[A-Z]{{1,2}})$'
 )
 DOMESTIC_LEG_ID_PARTS: re.Pattern[str] = re.compile(r'([A-Z]{3})([A-Z]{3})(\d{4})(\d{2})(\d{2})')
@@ -261,7 +272,7 @@ class NaverDomesticBooking(BaseModel):
     ]
     offers: Annotated[
         list[NaverOffer],
-        Field(description='판매처별 가격 (싼 순). 판매처가 다른 조합은 조합 합계로 함께 세운다')
+        Field(description='판매처별 가격 (싼 순, 광고 운임은 실시간 운임 뒤). 판매처가 다른 조합은 조합 합계로 함께 세운다')
     ]
 
 
@@ -323,11 +334,14 @@ def domestic_results_url(legs: list[NaverLeg], conditions: NaverFlightConditions
 def domestic_flight_id(legs: list[NaverLeg], conditions: NaverFlightConditions, flight: NaverDomesticFlightModel, direction: DomesticDirection) -> str:
     """`flight` 에 넘길 국내선 편 ID. 서버 캐시 키가 검색 조건이라 조건을 함께 담는다.
 
-    형식: `D-<성인><소아><유아>-<Y|C>-<출발><도착><YYYYMMDD>[_…]~<departure|arrival>.<편 ID>.<좌석 등급>`.
+    형식: `D-<성인><소아><유아>-<Y|C|A>-<출발><도착><YYYYMMDD>[_…]~<departure|arrival>.<편 ID>.<좌석 등급>`.
+    조건 칸의 A 는 좌석 전체로 찾은 검색이다. 그 편의 좌석 등급은 끝의 `<좌석 등급>` 에 따로 있다.
     예: `D-100-Y-GMPCJU20261115_CJUGMP20261117~departure.202611151910GMPCJUWE6503.L`.
     """
     leg_ids = '_'.join(f'{leg.origin.code}{leg.destination.code}{leg.compact_date}' for leg in legs)
-    cabin = CABIN_LETTER_BY_LABEL[conditions.cabin]
+    # 조건 칸은 검색 조건만 나타낸다 (좌석 전체로 찾았으면 A). 같은 검색의 두 편이 같은 조건으로 읽히도록 편의 좌석 등급은 쓰지 않는다.
+    # 편의 좌석 등급은 끝 글자에 따로 있고 `flight` 는 편을 그 코드로 다시 찾는다
+    cabin = 'A' if conditions.all_cabins else CABIN_LETTER_BY_LABEL[conditions.cabin]
     return (
         f'D-{conditions.adults}{conditions.children}{conditions.infants}-{cabin}-{leg_ids}'
         f'~{direction}.{flight.itinerary_id}.{flight.seat_class}'
@@ -359,12 +373,12 @@ def parse_domestic_flight_id(value: str) -> tuple[list[NaverLeg], NaverFlightCon
         )
         for origin, destination, year, month, day in DOMESTIC_LEG_ID_PARTS.findall(match['legs'])
     ]
-    conditions = NaverFlightConditions(
-        adults=int(match['adults']),
-        children=int(match['children']),
-        infants=int(match['infants']),
-        cabin=CABIN_BY_LETTER[match['cabin']],
-    )
+    people = {'adults': int(match['adults']), 'children': int(match['children']), 'infants': int(match['infants'])}
+    # A 는 좌석 전체로 찾은 검색이라 cabin 을 쓰지 않는다 (CabinClass 에 '전체' 가 없어 표에 넣지 않는다)
+    if match['cabin'] == 'A':
+        conditions = NaverFlightConditions(**people, all_cabins=True)
+    else:
+        conditions = NaverFlightConditions(**people, cabin=CABIN_BY_LETTER[match['cabin']])
     direction: DomesticDirection = 'departure' if match['direction'] == 'departure' else 'arrival'
     return legs, conditions, direction, match['itinerary_id'], match['seat_class']
 
@@ -374,19 +388,26 @@ def _search_payload(
     conditions: NaverFlightConditions,
     *,
     direction: DomesticDirection,
-    sort: NaverFlightSort,
+    sort: NaverFlightSort | None,
     limit: int,
     initial: bool,
     version: int | None = None,
     seat_classes: list[str] | None = None,
     airlines: list[str] | None = None,
+    arrival_after: str | None = None,
 ) -> NaverFlightDomesticSearchFlightsRequestPayloadModel:
-    flight_filter: dict[str, object] = {'type': direction, 'seatClass': seat_classes or SEAT_FILTER_BY_CABIN[conditions.cabin]}
+    flight_filter: dict[str, object] = {'type': direction}
+    # 좌석 전체(웹 기본)면 seatClass 를 보내지 않는다. 웹도 보내지 않아 같은 편의 특가석·할인석·일반석·비즈니스석이 모두 온다
+    if seat_classes or not conditions.all_cabins:
+        flight_filter['seatClass'] = seat_classes or SEAT_FILTER_BY_CABIN[conditions.cabin]
     if airlines:
         flight_filter['segment__airlineCode'] = airlines
     hours = conditions.depart_hours if direction == 'departure' else conditions.return_hours
     if hours is not None:
         flight_filter['segment__departure__time'] = hour_slots(hours)
+    if arrival_after:
+        # 같은 날 왕복의 오는 편은 가는 편 도착 뒤에 떠나는 편만 (웹이 넣는 조건과 같다)
+        flight_filter['arrivalTypeTimeFilter'] = f'{arrival_after}-23:59'
     return NaverFlightDomesticSearchFlightsRequestPayloadModel(
         itineraries=[
             NaverDomesticItineraryModel(departure_airport=leg.origin.code, arrival_airport=leg.destination.code, departure_date=leg.compact_date)
@@ -396,7 +417,9 @@ def _search_payload(
         trip_type='RT' if len(legs) == 2 else 'OW',
         initial_request=initial,
         version=version,
-        flight_filter=NaverFlightFilterModel(filter=flight_filter, limit=limit, sort=DOMESTIC_SORT_BY_LABEL[sort]),
+        flight_filter=NaverFlightFilterModel(
+            filter=flight_filter, limit=limit, sort=DOMESTIC_SORT_BY_LABEL[sort] if sort else DOMESTIC_WEB_DEFAULT_SORT[direction],
+        ),
     )
 
 
@@ -492,7 +515,7 @@ def _summary(legs: list[NaverLeg], conditions: NaverFlightConditions) -> SearchS
     return SearchSummary(
         trip_type=trip_type_of(legs),
         legs=[SearchLeg(origin=leg.origin.code, destination=leg.destination.code, date=leg.date) for leg in legs],
-        cabin=conditions.cabin,
+        cabin='전체' if conditions.all_cabins else conditions.cabin,
         adults=conditions.adults,
         children=conditions.children,
         infants=conditions.infants,
@@ -507,7 +530,7 @@ def check_domestic_conditions(conditions: NaverFlightConditions) -> None:
     Raises:
         BaenggipyoError: 프리미엄일반석·일등석일 때 (`INVALID_ARGUMENT`).
     """
-    if conditions.cabin not in SEAT_FILTER_BY_CABIN:
+    if not conditions.all_cabins and conditions.cabin not in SEAT_FILTER_BY_CABIN:
         raise BaenggipyoError(
             code='INVALID_ARGUMENT',
             message=f'네이버 국내선에는 {conditions.cabin}이 없습니다',
@@ -520,12 +543,12 @@ def search_domestic_flights(
     legs: list[NaverLeg],
     *,
     conditions: NaverFlightConditions | None = None,
-    sort: NaverFlightSort = '가격',
+    sort: NaverFlightSort | None = None,
     limit: int = DEFAULT_LIMIT,
 ) -> NaverDomesticOneWayResult | NaverDomesticRoundTripResult:
     """국내선 편도·왕복 편 목록 (판매처 이름 1회 + 검색 SSE 1회, 왕복이면 오는 편 캐시 조회 1회 더).
 
-    좌석 등급·항공사·정렬은 서버가 건다. 국내선은 모두 직항이다. 편도는 국제선과 같은 모양, 왕복은 방향마다 목록이다.
+    좌석 등급·항공사·정렬은 서버가 건다. `sort` 가 None 이면 웹 기본 정렬(가는 편 출발시각 빠른 순, 오는 편 늦은 순)이다. 국내선은 모두 직항이다. 편도는 국제선과 같은 모양, 왕복은 방향마다 목록이다.
     """
     conditions = conditions or NaverFlightConditions()
     check_domestic_conditions(conditions)
@@ -535,16 +558,20 @@ def search_domestic_flights(
     notes: list[str] = []
     results: list[NaverDomesticLegResult] = []
     cut: list[str] = []
+    total_cut: list[str] = []
     version: int | None = None
+    same_day = len(legs) == 2 and legs[0].date == legs[1].date
+    arrival_after: str | None = None
     for index, direction in enumerate(directions):
         # 공항 코드는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다 (flight 는 ID 에서 만들어 입력 오류가 맞으니 감싸지 않는다)
         with built_from_response('네이버 국내선 검색'):
             payload = _search_payload(
                 legs, conditions, direction=direction, sort=sort, limit=limit, initial=index == 0, version=version,
-                airlines=conditions.airlines,
+                airlines=conditions.airlines, arrival_after=arrival_after if index == 1 else None,
             )
             fresh_payload = _search_payload(
                 legs, conditions, direction=direction, sort=sort, limit=limit, initial=True, airlines=conditions.airlines,
+                arrival_after=arrival_after if index == 1 else None,
             )
         event = client.run_request_flight_domestic_search_flights(payload)
         if event.is_expired:
@@ -557,12 +584,36 @@ def search_domestic_flights(
         # 왕복은 방향마다 따로 끊길 수 있어 어느 목록이 덜 받았는지 붙인다 (flight 와 같다). 편도는 목록이 하나다
         label = f'{DIRECTION_LABELS[direction]}: ' if len(legs) == 2 else ''
         notes += [f'{label}{note}' for note in _search_note(event.status)]
+        if index == 1 and arrival_after:
+            notes.append(f'오는 편: 가는 날과 오는 날이 같아, 위 가는 편 중 가장 이른 도착({arrival_after}) 뒤에 떠나는 편만 받았습니다 (네이버 웹에서 그 가는 편을 고른 것과 같은 조건)')
+        if same_day and index == 0:
+            # 시각은 HHmm. 도착 시각을 아는 가는 편이 없으면 조건을 걸지 않는다
+            arrivals = [flight.segment.arrival.time for flight in event.flights if flight.segment.arrival.time]
+            if arrivals:
+                earliest = min(arrivals)
+                arrival_after = f'{earliest[:2]}:{earliest[2:]}'
         leg = legs[index]
         # 서버가 limit 만큼 준 편을 그대로 낸다. 운임 없는 편·남은 좌석 0·같은 ID 는 없었다 (2026-11-01 김포↔제주 11/20·22 왕복 limit 50: 50+50편)
         itineraries = [
             _itinerary(flight, status, partners, legs=legs, conditions=conditions, direction=direction)
             for flight in event.flights
         ]
+        total_unknown = False
+        if sort == '합계':
+            itineraries.sort(key=lambda itinerary: price_sort_key(itinerary.total_price_krw))
+            if itineraries and all(itinerary.total_price_krw is None for itinerary in itineraries):
+                # 합계로 세우지 못해 네이버 가격순이다. 아래 일반 잘림 안내로 간다
+                total_unknown = True
+                if conditions.infants:
+                    reason = '유아 운임은 네이버가 계산에 넣지 않음'
+                elif conditions.children:
+                    reason = '소아 운임을 주지 않는 판매처 운임뿐'
+                else:
+                    reason = '가격을 모르는 편뿐'
+                notes.append(f'{label}합계를 몰라({reason}) 합계 순으로 세우지 못해 네이버 가격순입니다')
+            elif unknown := sum(1 for itinerary in itineraries if itinerary.total_price_krw is None):
+                # 소아 운임을 주지 않는 판매처 운임이 대표 운임인 편 등은 합계를 몰라 맨 뒤로 간다. 알리지 않으면 비싼 편으로 읽힌다
+                notes.append(f'{label}합계를 모르는 편 {unknown}편(total_price_krw 가 null)은 합계 순 맨 뒤에 두었습니다')
         results.append(NaverDomesticLegResult(
             direction=DIRECTION_LABELS[direction],
             origin=leg.origin.code,
@@ -572,7 +623,18 @@ def search_domestic_flights(
             itineraries=itineraries,
         ))
         if len(event.flights) >= limit:
-            cut.append(DIRECTION_LABELS[direction] if len(legs) == 2 else '조건에 맞는 편')
+            # 소아·유아가 없으면 합계는 성인 수 × 성인 1인 요금이라 네이버 가격순과 같아 합계 전용 안내가 뜻이 없다
+            # (2026-11-28 실측: GMP CJU --adults 2 --sort 가격 --limit 40 의 서버 순서가 total_price_krw 오름차순과 같았다)
+            if sort == '합계' and (conditions.children or conditions.infants) and not total_unknown:
+                total_cut.append(DIRECTION_LABELS[direction])
+            else:
+                cut.append(DIRECTION_LABELS[direction] if len(legs) == 2 else '조건에 맞는 편')
+    if total_cut:
+        # 국제선과 달리 3배가 아니라 받은 limit 편 안에서 세운다 (2026-11-28 실측). 방향마다 같은 문장이라 한 줄로 낸다
+        prefix = f"{'·'.join(total_cut)}: " if len(legs) == 2 else ''
+        notes.append(
+            f'{prefix}합계 순은 네이버 가격순 앞의 {limit}편 안에서 세웠습니다. 그 밖에 합계가 더 싼 편이 있을 수 있습니다 (--limit 최대 {MAX_LIMIT})'
+        )
     if cut:
         # 왕복은 두 방향이 다 잘리는 일이 많아 한 줄로 낸다 (방향마다 같은 문장 두 줄이었다)
         notes.append(f"{'·'.join(cut)}이 더 있을 수 있습니다. 정렬 순서 앞의 {limit}편만 받았습니다 (--limit 최대 {MAX_LIMIT})")
@@ -693,6 +755,7 @@ def _offer(ota: NaverOtaModel, fare_name: str, per_adult: int | None, *, total_k
         total_price_krw=ota.fare if total_known else None,
         price_per_adult_krw=per_adult,
         fare_name=fare_name,
+        ad=True if is_ad_ota(ota) else None,
         url=ota.booking_url,
     )
 
@@ -710,7 +773,8 @@ def get_domestic_flights(
     왕복에서 두 편의 최저가 판매처가 다르면 그 조합도 넘긴다. `url_limit` 을 주면 앞의 그만큼 운임에만 예약 링크를 붙인다 (`shown_offers`).
 
     Raises:
-        BaenggipyoError: ID 가 서로 다른 검색이거나, 같은 방향을 두 번 줬거나, 왕복 검색의 편을 하나만 줬을 때 (`INVALID_ARGUMENT`).
+        BaenggipyoError: ID 가 서로 다른 검색이거나, 같은 방향을 두 번 줬거나, 왕복 검색의 편을 하나만 줬을 때,
+            같은 날 왕복에서 오는 편이 가는 편 도착보다 먼저 떠날 때 (`INVALID_ARGUMENT`).
         FareUnavailableError: 다시 찾아도 편이 없을 때.
         SearchIncompleteError: 검색이 시간 상한에 끊겨 편을 확인하지 못했을 때 (`UPSTREAM_ERROR`, `reason: SEARCH_INCOMPLETE`).
     """
@@ -741,6 +805,15 @@ def get_domestic_flights(
         # 끊긴 캐시 조회·다시 검색에서 찾은 편은 응답한 판매처의 운임만 담겨 있다. 판매처 목록과 가격이 일부 판매처만으로 정해진다
         notes += [f'{DIRECTION_LABELS[direction]}: {note}' for note in _search_note(status, missing='더 싼 판매처 운임')]
     flights = [flight for flight, _, _ in found]
+    if len(flights) == 2 and legs[0].date == legs[1].date:
+        arrive, depart = flights[0].segment.arrival.local_date_time, flights[1].segment.departure.local_date_time
+        # 같은 시각은 웹 조건(도착-23:59)이 포함하므로 허용한다. 시각을 모르면 검사하지 않는다
+        if arrive and depart and depart < arrive:
+            raise BaenggipyoError(
+                code='INVALID_ARGUMENT',
+                message=f'오는 편(출발 {depart[8:10]}:{depart[10:12]})이 가는 편 도착({arrive[8:10]}:{arrive[10:12]})보다 먼저 떠나 함께 탈 수 없습니다',
+                hint='오는 편은 가는 편 도착 뒤에 떠나는 편을 고르세요',
+            )
     # 판매처마다 고른 편 전부를 파는 운임 (편마다 그 판매처의 최저 운임)
     per_agent: dict[str, list[tuple[NaverDomesticFlightModel, NaverDomesticFareModel]]] = {}
     for flight in flights:
@@ -789,7 +862,7 @@ def get_domestic_flights(
     total_known = {agt: _pairs_total(pairs, conditions) is not None for agt, pairs in whole.items()}
     offers = [
         _offer(ota, '성인/모든 결제수단', per_adult.get(ota.ota_id), total_known=total_known.get(ota.ota_id, False))
-        for ota in options.ota_list if ota.active is None or ota.active.realtime is not False
+        for ota in options.ota_list
     ]
     # 따로 예약하는 조합은 편마다 한 줄씩 온다. 넘긴 순서(가는 편, 오는 편)와 판매처로 어느 편인지 붙인다
     direction_by_agent = {fare.ota_id: label for fare, label in zip(combined_fares, ('가는 편', '오는 편'))}
@@ -799,40 +872,47 @@ def get_domestic_flights(
     combined = [
         _offer(ota, f"{direction_by_agent.get(ota.ota_id, '한 편')}만 (다른 편은 다른 판매처에서 따로 예약)", combined_per_adult.get(ota.ota_id),
                total_known=combined_known.get(ota.ota_id, False))
-        for ota in options.combined if ota.active is None or ota.active.realtime is not False
+        for ota in options.combined if not is_ad_ota(ota)
     ]
-    # 판매처 운임을 (합계, 성인 1인 요금, 조합인지, 줄) 로 묶어 싼 순으로 세운다. 합계를 모르면(유아, 소아 운임 없는 판매처) 성인 1인 요금으로
-    # 세워 --limit 이 1인 요금이 싼 판매처를 남기게 한다. 같은 값이면 한 판매처 운임을 앞에 둔다
-    groups: list[tuple[int | None, int | None, bool, list[NaverOffer]]] = [
-        (offer.total_price_krw, offer.price_per_adult_krw, False, [offer]) for offer in offers
+    # 판매처 운임을 (광고인지, 합계, 성인 1인 요금, 조합인지, 줄) 로 묶어 싼 순으로 세운다. 합계를 모르면(유아, 소아 운임 없는 판매처) 성인 1인 요금으로
+    # 세워 --limit 이 1인 요금이 싼 판매처를 남기게 한다. 같은 값이면 한 판매처 운임을 앞에 둔다. 광고 운임은 그 값에 살 수 있는지 몰라 실시간 운임 뒤에 둔다
+    groups: list[tuple[bool, int | None, int | None, bool, list[NaverOffer]]] = [
+        (bool(offer.ad), offer.total_price_krw, offer.price_per_adult_krw, False, [offer]) for offer in offers
     ]
-    # 따로 예약하는 조합은 두 줄을 모두 예약해야 하는 운임 하나다. --limit 이 줄을 가르지 않게 묶어 세고, 실시간이 아니라 한 줄이 빠진 조합은
-    # 내지 않는다 (남은 줄만으로는 다른 편을 어디서 사는지 모른다). 조합은 두 편 최저가의 합이라 대개 가장 싸고 대표 가격(total_price_krw)과
+    # 따로 예약하는 조합은 두 줄을 모두 예약해야 하는 운임 하나다. --limit 이 줄을 가르지 않게 묶어 세고, 실시간이 아닌 줄이 섞인 조합은
+    # 내지 않는다 (합계를 실시간 가격으로 말할 수 없다) (남은 줄만으로는 다른 편을 어디서 사는지 모른다). 조합은 두 편 최저가의 합이라 대개 가장 싸고 대표 가격(total_price_krw)과
     # 같으므로, 뒤에 따로 두지 않고 조합 합계로 함께 세운다 (뒤에 두면 --limit 에 잘려 대표 가격의 운임이 offers 에 없다. skyscanner `_offers` 와 같다)
     if combined and len(combined) == len(combined_fares):
         combined_total = None if any(offer.total_price_krw is None for offer in combined) else sum(offer.total_price_krw or 0 for offer in combined)
-        groups.append((combined_total, sum(fare_per_person(best)[0] for best in combined_bests), True, combined))
-    groups.sort(key=lambda group: (group[0] is None, group[0] or 0, group[1] is None, group[1] or 0, group[2]))
-    fares = [rows for _, _, _, rows in groups]
-    # 국제선처럼 사이트를 따라 뺀 판매처 수를 알린다. 알리지 않으면 판매처가 모두 빠졌을 때 빈 offers 가 파는 곳이 없다고 읽힌다
-    hidden = {ota.ota_id for ota in [*options.ota_list, *options.combined] if ota.active is not None and ota.active.realtime is False}
-    if hidden:
-        notes.append(
-            f'실시간 가격을 주지 않는 판매처 {len(hidden)}곳은 사이트처럼 뺐습니다. 대표 가격도 남은 판매처로 정해 search flights 의 가격·seller_count 와 '
-            '다를 수 있습니다' + (' (남은 판매처가 없어 offers 가 비었습니다)' if not fares else '')
-        )
-    # 편의 대표 가격·cheapest_seller·카드 할인도 뺀 판매처의 운임 없이 정한다 (국제선 get_flight 와 같다). 뺀 판매처가 가장 싸면 그 가격을
-    # offers 의 어느 판매처에서도 살 수 없다. 국내선에서 실시간이 아닌 판매처는 2026-11-01 편 6개(판매처 1~14곳)에 없어 가짜 응답으로 확인했다
+        groups.append((False, combined_total, sum(fare_per_person(best)[0] for best in combined_bests), True, combined))
+    groups.sort(key=lambda group: (group[0], group[1] is None, group[1] or 0, group[2] is None, group[2] or 0, group[3]))
+    fares = [rows for *_, rows in groups]
+    # 광고 운임을 낸 판매처 수와 실시간이 아닌 줄이 섞여 뺀 조합을 알린다 (국제선과 같다)
+    hidden = {ota.ota_id for ota in [*options.ota_list, *options.combined] if is_ad_ota(ota)}
+    ad_sellers = len({ota.ota_id for ota in options.ota_list if is_ad_ota(ota)})
+    if any(is_ad_ota(ota) for ota in options.combined):
+        notes.append('따로 예약하는 조합에 실시간이 아닌 가격이 섞여 그 조합은 뺐습니다' + (' (남은 판매처가 없어 offers 가 비었습니다)' if not fares else ''))
+    # 편의 대표 가격·cheapest_seller·카드 할인도 광고 운임 없이 정한다 (국제선 get_flight 와 같다). 광고 운임이 가장 싸면 그 가격에
+    # 살 수 있는지 모른다. 국내선에서 실시간이 아닌 판매처는 2026-11-01 편 6개(판매처 1~14곳)에 없어 가짜 응답으로 확인했다
     itineraries = [
         _itinerary(
             flight.model_copy(update={'fares': [fare for fare in flight.fares if fare.agt_code not in hidden]}),
             status, partners, legs=legs, conditions=conditions, direction=direction,
-        )
+            # 판매처 수는 광고 판매처도 세어 search flights·국제선 flight 와 같다
+        ).model_copy(update={'seller_count': len({fare.agt_code for fare in flight.fares})})
         for (flight, status, _), (_, _, direction, _, _, _) in zip(found, parsed)
     ]
     if len(fares) > offer_limit:
         notes.append(f'판매처 운임 {len(fares)}개 중 앞의 {offer_limit}개만 보여 줍니다 (--limit 최대 {MAX_OFFER_LIMIT})')
     shown = shown_offers(fares, offer_limit, url_limit)
+    # 광고 운임은 실시간 운임 뒤라 --limit 에 잘릴 수 있다. 잘렸는데 'ad: true 로 표시했다' 고 하면 그 줄을 찾지 못한다 (2026-11-29 리뷰)
+    if any(offer.ad for offer in offers):
+        notes.append(
+            (f'판매처 {ad_sellers}곳의 운임은 웹이 광고 칸에 보여 주는 실시간이 아닌 가격이라 ad: true 로 표시해 실시간 운임 뒤에 두었습니다 (그 값에 살 수 있는지 모릅니다)'
+             if any(offer.ad for offer in shown) else
+             f'판매처 {ad_sellers}곳의 운임은 웹이 광고 칸에 보여 주는 실시간이 아닌 가격이라 실시간 운임 뒤에 두어 --limit 에 잘렸습니다')
+            + '. 대표 가격은 실시간 운임으로 정해 search flights 의 가격과 다를 수 있습니다'
+        )
     notes.extend(url_omitted_notes(shown, url_limit))
     totals = [itinerary.total_price_krw for itinerary in itineraries]
     if conditions.infants:

@@ -7,7 +7,6 @@ from baenggipyo.cli.options import (
     CABIN_ALIASES,
     DEFAULT_OFFER_URLS,
     SORT_ALIASES,
-    AdultsOption,
     AirlineOption,
     AirportLimitOption,
     AirportQueryArgument,
@@ -56,6 +55,7 @@ from baenggipyo.providers.skyscanner.service.flight import (
     DEFAULT_LIMIT,
     DEFAULT_OFFER_LIMIT,
     FLIGHT_SORTS,
+    MAX_ADULTS,
     MAX_LIMIT,
     MAX_OFFER_LIMIT,
     SkyscannerFlightConditions,
@@ -67,6 +67,8 @@ from typing import Annotated
 
 
 SOURCE: str = 'skyscanner'
+# 두 소스 공용 AdultsOption 은 1~9 로 보이는데 스카이스캐너는 8명까지다. max 를 주면 네이버를 안내하는 BadParameter 가 사라져 주지 않는다
+SkyscannerAdultsOption = Annotated[int, typer.Option('--adults', min=1, help=f'성인 수 (만 12세 이상, {MAX_ADULTS}명까지)')]
 # 시간당 상한까지 남은 요청이 이보다 적으면 결과 notes 로 알린다. 검색 한 번이 보통 4~7회, 큰 검색은 10회까지 들어 큰 쪽에 맞춘다
 LOW_BUDGET_REQUESTS: int = 10
 
@@ -127,7 +129,7 @@ def search_flights_command(
     depart: DepartOption = None,
     return_: ReturnOption = None,
     leg: LegOption = None,
-    adults: AdultsOption = 1,
+    adults: SkyscannerAdultsOption = 1,
     children: ChildrenOption = 0,
     infants: InfantsOption = 0,
     cabin: CabinOption = '일반석',
@@ -146,12 +148,18 @@ def search_flights_command(
     """편도·왕복·다구간 항공권, 국내선 포함 (요청: 공항 해석 입력마다 1회 + 검색 1회 + 폴링, 보통 10~25초).
 
     가격은 모든 승객 합계다 (성인 1명이면 1인 요금과 같다). 직항·항공사·출발 시각대 조건과 정렬은 받은 결과에서 baenggipyo 가 한다.
+    스카이스캐너는 성인 8명까지다 (웹과 같다).
 
     예: baenggipyo skyscanner search flights GMP CJU --depart 2026-11-15 --return 2026-11-17
     """
     raw_legs = parse_legs(origin, destination, depart, return_, leg)
     depart_hours, return_hours = parse_leg_hours(raw_legs, depart_time, return_time)
     validate_passengers(adults, children, infants)
+    if adults > MAX_ADULTS:
+        raise typer.BadParameter(
+            f'스카이스캐너는 성인 {MAX_ADULTS}명까지 찾을 수 있습니다. 성인 {MAX_ADULTS}명 이하로 나눠 찾거나, 성인 9명까지 받는 네이버로 찾으세요',
+            param_hint='--adults',
+        )
     sort_by = one_of(sort, FLIGHT_SORTS, '--sort', SORT_ALIASES)
     with handle_errors(SOURCE), SkyscannerClient() as client:
         conditions = SkyscannerFlightConditions(

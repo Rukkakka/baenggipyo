@@ -21,10 +21,21 @@ from baenggipyo.providers.naver.service.common import (
 from typing import Annotated
 
 
-# 서버는 인기순으로 준다. 가격순으로 세우려고 넉넉히 받은 뒤 자른다
-EXPLORE_FETCH_SIZE: int = 100
+# 서버는 조건에 맞는 목적지를 모두 인기순으로 준다 (웹과 같이 size 없이 묻는다, 2026-11-27 웹 대조).
+# 받은 순서를 지키며 가격순으로 세워 웹 가격순(가격, 인기)과 같다
 EXPLORE_DEFAULT_LIMIT: int = 20
-EXPLORE_MAX_LIMIT: int = EXPLORE_FETCH_SIZE
+EXPLORE_MAX_LIMIT: int = 100
+# 웹 어디든지가 늘 보내는 필터 기본값 (소요시간 칸·가격 칸의 전체 범위, 2026-11-28 실측). 빼면 웹에 없는 목적지가 섞인다:
+# 서울 12월 4일 왕복은 505곳(24시간 넘는 란저우·시닝, 지도에 없는 베이징 다싱 포함), 넣으면 웹과 같은 379곳
+WEB_DURATION_HOURS: list[int] = [1, 24]
+WEB_PRICE_RANGE_KRW: list[int] = [10000, 3000000]
+
+
+def _man_won(amount_krw: int) -> str:
+    """원 금액을 만 원 단위 글자로 (10000 → '1만', 3000000 → '300만')."""
+    return f'{amount_krw // 10000}만' if amount_krw % 10000 == 0 else f'{amount_krw:,}'
+
+
 EXPLORE_MONTH_DATE_NOTE: str = (
     '날짜는 목적지마다 그 달에서 가장 싼 하루입니다. 원하는 기간이 그 달 일부라면 날짜가 기간 밖인 목적지도 빼지 말고 '
     'calendar 로 그 기간 가격을 확인하세요'
@@ -82,8 +93,9 @@ def explore(
 ) -> NaverExploreResult:
     """국제선 목적지별 최저가를 싼 순으로 (요청 1회).
 
-    국내선 목적지는 1차 범위 밖이라 `isDomestic: false` 로 묻는다. 서버는 인기순으로 주므로 `EXPLORE_FETCH_SIZE` 개를 받아
-    가격순으로 세운 뒤 자른다. 나라 조건은 서버가 건다 (`countryCodes`).
+    국내선 목적지는 1차 범위 밖이라 `isDomestic: false` 로 묻는다. 서버는 조건에 맞는 목적지를 모두 인기순으로 주므로(`size` 를 보내지 않는다)
+    받은 순서를 지키며 가격순으로 세운 뒤 자른다. 나라 조건은 서버가 건다 (`countryCodes`).
+    웹이 늘 붙이는 소요시간·가격 범위와 지도에 놓을 수 있는 목적지만이라는 조건도 웹 기본값 그대로 보낸다.
 
     Args:
         origin_code: 출발 IATA 공항·도시 코드.
@@ -102,7 +114,9 @@ def explore(
             is_nonstop=True if direct else None,
             is_domestic=False,
             country_codes=countries or None,
-            size=EXPLORE_FETCH_SIZE,
+            duration=WEB_DURATION_HOURS,
+            price=WEB_PRICE_RANGE_KRW,
+            is_mappable=True,
         )
     response = client.run_request_min_prices_by_destination(payload)
     data = unwrap_graphql(response, response.data, '어디든지')
@@ -128,10 +142,15 @@ def explore(
     notes = [ESTIMATE_NOTE, EXPLORE_MONTH_DATE_NOTE if month else EXPLORE_RANGE_DATE_NOTE]
     if not found:
         # 빈 목록만 나가면 "갈 곳이 없다" 로 읽힌다. 나라 코드는 형식만 검사해 ISO 가 아닌 코드도 서버에 가고, 서버는 에러 없이 0곳을 준다
-        # (2026-11-08 인천 출발 --country UK 0곳, GB 는 LHR·LGW·GLA)
-        note = '조건에 맞는 목적지가 없습니다 (네이버가 최근 검색에서 모은 가격이 없습니다)'
+        # (2026-11-08 인천 출발 --country UK 0곳, GB 는 LHR·LGW·GLA). 웹 기본 필터 밖이라 0곳일 수도 있다
+        # (2026-11-28 인천 출발 --country BR 0곳: BR 은 올바른 코드라 24시간 필터 안에 드는 목적지가 없을 수 있다)
+        note = (
+            '조건에 맞는 목적지가 없습니다. 네이버가 최근 검색에서 모은 가격이 없거나, 웹 어디든지처럼 '
+            f'소요시간 {WEB_DURATION_HOURS[1]}시간 이하·가격 {_man_won(WEB_PRICE_RANGE_KRW[0])}~{_man_won(WEB_PRICE_RANGE_KRW[1])} 원·'
+            '지도에 놓을 수 있는 목적지만 받아 그 밖입니다'
+        )
         if countries:
-            note += f'. --country 가 ISO 2자리 코드인지 확인하세요 (영국 GB, 미국 US): {",".join(countries)}'
+            note += f'. 나라 코드는 ISO 2자리인지도 확인하세요 (영국 GB, 미국 US): {",".join(countries)}'
         notes.append(note)
     if len(rows) < len(found):
         # 가격순으로 세울 수 없어 뺀다. 알리지 않으면 인기 목적지가 말없이 빠진다

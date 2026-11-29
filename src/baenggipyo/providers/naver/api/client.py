@@ -491,7 +491,8 @@ class NaverClient(BaseHTTPClient):
         모은 값이다.
 
         Args:
-            payload: 출발 코드, 편도·왕복, 출발 달, 여행 일수, 직항, 국내·국제, 목적지 나라, 목적지 수.
+            payload: 출발 코드, 편도·왕복, 출발 달, 여행 일수, 직항, 국내·국제, 목적지 나라, 소요시간 범위(시간), 가격 범위(원),
+                지도에 놓을 수 있는 곳만, 목적지 수 (서비스는 보내지 않는다).
 
         Returns:
             NaverMinPricesByDestinationResponseModel: 목적지별 최저가 또는 `errors`.

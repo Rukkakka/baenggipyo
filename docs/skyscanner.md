@@ -41,13 +41,20 @@
 | `<이름>` | 공항·도시 이름 (한국어·영어) 또는 코드 |
 | `--limit` | 후보 수 (1~20, 기본 10) |
 
-반환: `query`, `returned`, `airports[]` — `code`, `type`, `name`, `city`, `country`, `airports`(스카이스캐너가 주지 않아 도시도 null), `domestic`.
+반환: `query`, `returned`, `airports[]` — `code`, `type`, `name`, `city`, `country`, `airports`(스카이스캐너가 주지 않아 도시도 null), `domestic`, `near`·`distance_km`(근처 공항일 때만. 근처 공항이 아닌 후보는 키가 없다).
+후보와 순서는 웹 자동완성과 같다. 웹이 근처 공항으로 보여 주는 후보(예: '부산' → 울산 `USN`, '서울' → 청주 `CJJ`·원주 `WJU`)도 나오고, 그 후보에는 `near`(검색한 장소 이름)와
+`distance_km`(km, 소수 첫째 자리)가 붙는다. 기준 장소 이름을 스카이스캐너가 주지 않으면 `near` 가 `null`, 거리를 주지 않으면 `distance_km` 가 `null` 이다 (근처 공항이다). 근처 공항은 출발·도착 이름 해석에는 쓰지 않는다 ('부산' 은 김해 공항 `PUS` 로 해석된다).
 IATA 코드를 주지 않은 도시는 `code` 가 null 이다 (스카이스캐너 도시 코드는 4글자라 검색에 쓸 수 없다). 그 도시는 이름으로 넣는다.
 
 ## 2. `search flights` — 항공권 찾기
 
 옵션은 [네이버 `search flights`](naver.md#2-search-flights--항공권-찾기)와 같다 (`--depart`·`--return`·`--leg`, 승객, `--cabin`, `--direct`,
 `--airline`, `--depart-time`·`--return-time`, `--sort`, `--limit` 1~50·기본 10, `--brief`(기본)/`--full`). 다른 점:
+
+- `--sort 합계`·`--card` 는 네이버만 있다. **성인은 8명까지**다 (웹과 같다, 네이버는 9명). 9명 이상이면 `INVALID_ARGUMENT`(exit 2)다. 성인 9명뿐이면 `message` 가 네이버로 찾으라고 안내하고, 승객 합계가 9명을 넘으면(성인 10명, 성인 9명과 소아 등) 승객 합계 상한 문구가 나온다.
+  승객 합계 9명 상한은 그대로다.
+- 금액은 웹처럼 원래 값을 **올림**한 원 정수다 (`search flights`·`flight`·`calendar`). 웹 화면과 같은 값이다. `explore` 는 스카이스캐너가 준 값 그대로 정수다.
+- 정렬은 웹과 같은 2·3차 기준으로 같은 값을 가른다: 가격순은 가격 → 소요시간 → 가는 편 출발, 소요시간순은 소요시간 → 가격 → 출발, 출발시각순은 출발 → 가격 → 소요시간이다.
 
 - **가격은 모든 승객 합계**(`total_price_krw`)다. 1인 요금을 주지 않아 `price_per_adult_krw` 는 성인 1명만 찾을 때만 값이 있고(합계와 같다) 그 밖에는
   `null` 이다.

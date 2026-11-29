@@ -17,6 +17,8 @@ LOCALE: str = 'ko-KR'
 CURRENCY: str = 'KRW'
 # 스카이스캐너 요청 모델의 승객 유형별 상한. CLI 의 합계 상한(cli/output.py)·다른 소스와 값만 같고 뜻이 달라 일부러 따로 둔다
 MAX_PASSENGERS: int = 9
+# 성인 수 상한. 웹 승객 선택의 상한이고, 9명이면 서버가 0건을 준다 (2026-11-27)
+MAX_ADULTS: int = 8
 
 
 class SkyscannerPlaceModel(RequestModel):
@@ -83,7 +85,7 @@ class SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel(RequestModel):
     ] = []
     adults: Annotated[
         int,
-        Field(ge=1, le=MAX_PASSENGERS, description='성인 수')
+        Field(ge=1, le=MAX_ADULTS, description='성인 수')
     ] = 1
     legs: Annotated[
         list[SkyscannerSearchLegModel],

@@ -8,10 +8,24 @@ from baenggipyo.core.schema import ResponseModel
 from typing import Annotated
 
 
+class SkyscannerDistanceModel(ResponseModel):
+    """근처 공항까지의 거리."""
+
+    value: Annotated[
+        float | None,
+        Field(description='거리 값', alias='Value')
+    ] = None
+    unit_code: Annotated[
+        str | None,
+        Field(description='거리 단위 (kilometre)', alias='UnitCode')
+    ] = None
+
+
 class SkyscannerAutosuggestPlaceModel(ResponseModel):
     """자동완성 후보 하나. `PlaceId == CityId` 면 도시, 아니면 공항이다 (나라는 `PlaceId == CountryId`).
 
-    `CityId` 가 빈 도시 후보도 있다 ('부산' 의 PUSA, 2026-10-12 실측). 도시는 자기 엔티티가 곧 컨테이너라 `GeoId == GeoContainerId` 다.
+    `CityId` 가 빈 도시 후보가 있다 (오사카 OSAA·부쿠레슈티 BUCH). 도시는 자기 엔티티가 곧 컨테이너라 `GeoId == GeoContainerId` 다.
+    '부산' 의 PUSA 는 도시가 아니라 `GENERAL_SEARCH_V2` 근처 공항 항목이었다 (2026-11-27 실측). 그 항목의 실제 후보는 `AirportInformation` 에 있다.
     """
 
     place_id: Annotated[
@@ -49,6 +63,18 @@ class SkyscannerAutosuggestPlaceModel(ResponseModel):
     geo_container_id: Annotated[
         str | None,
         Field(description='속한 도시의 엔티티 ID (도시는 자기 GeoId)', alias='GeoContainerId')
+    ] = None
+    tags: Annotated[
+        list[str] | None,
+        Field(description='후보 종류 표시 (GENERAL_SEARCH_V2 는 근처 공항 항목)', alias='Tags')
+    ] = None
+    airport_information: Annotated[
+        'SkyscannerAutosuggestPlaceModel | None',
+        Field(description='근처 공항 항목의 실제 후보 (공항)', alias='AirportInformation')
+    ] = None
+    distance: Annotated[
+        SkyscannerDistanceModel | None,
+        Field(description='검색한 장소에서 근처 공항까지의 거리', alias='Distance')
     ] = None
 
 
