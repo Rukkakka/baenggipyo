@@ -1,5 +1,6 @@
 """항공권 검색과 판매처별 가격 (`search flights`, `flight`)."""
 
+import math
 import re
 
 from pydantic import (
@@ -26,6 +27,9 @@ from baenggipyo.core.flight import (
 )
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
+from baenggipyo.providers.skyscanner.api.request.common import (
+    MAX_ADULTS as MAX_ADULTS,  # CLI 가 service 에서 가져다 쓰게 다시 내보낸다
+)
 from baenggipyo.providers.skyscanner.api.request.common import (
     SkyscannerDateModel,
     SkyscannerPlaceModel,
@@ -292,7 +296,8 @@ def _itinerary_fields(
     conditions: SkyscannerFlightConditions,
     shared: dict[str, object],
 ) -> dict[str, object]:
-    total = round(result.price.raw) if result.price and result.price.raw is not None else None
+    # 웹은 금액을 올림해 보여 준다 (결과 카드 Math.ceil, 2026-11-28 raw 323149.05 → 웹 ₩323,150)
+    total = math.ceil(result.price.raw) if result.price and result.price.raw is not None else None
     cheapest = _cheapest_option(result)
     # 따로 예약하는 조합이면 판매처가 여럿이다
     sellers = [agents[agent_id].name for agent_id in cheapest.agent_ids if agent_id in agents] if cheapest else []
@@ -341,19 +346,31 @@ def _matches(result: SkyscannerItineraryModel, conditions: SkyscannerFlightCondi
     return not conditions.airlines or all(_carrier_code(segment) in conditions.airlines for leg in result.legs for segment in leg.segments)
 
 
-def _sort_key(sort: SkyscannerFlightSort, result: SkyscannerItineraryModel) -> tuple[bool, object]:
-    """원본 값으로 세운다. 출력 모델로 바꾼 값(`_itinerary_fields`)과 같은 값이라, 세운 뒤 앞의 limit 개만 바꾼다.
+def _sort_key(sort: SkyscannerFlightSort, result: SkyscannerItineraryModel) -> tuple[tuple[bool, object], ...]:
+    """원본 값으로 세운다. 가격은 웹처럼 첫 판매처 운임의 올림하지 않은 원래 값(`pricing_options[0].price.amount`)으로 세우고, 세운 뒤 앞의 limit 개만 출력 모델로 바꾼다.
 
     결과 전부를 바꾼 뒤 세우면 큰 검색에서 낭비가 크다 (8,484건 변환 0.8초, 2026-10-11 측정).
+
+    웹은 같은 값일 때 2·3차 기준으로 순서를 정한다 (웹 번들 2963 청크 모듈 36545 의 lodash sortBy, 2026-11-28 다시 확인: 가격 키는 반올림하지 않은 원래 값).
+    가격순은 [가격, 소요시간, 가는 편 출발], 소요시간순은 [소요시간, 가격, 가는 편 출발],
+    출발시각순은 [가는 편 출발, 가격, 소요시간] 이고, 값이 없으면 그 기준에서 맨 뒤다 (웹은 Infinity).
+    다구간의 출발시각순은 웹에 없지만 사용자가 고른 정렬이라 첫 구간 출발 기준으로 허용한다.
     """
+    # 웹 가격 키는 대표 가격(price.raw)이 아니라 첫 판매처 운임 금액이다 (모듈 77332 `wn`, 없으면 Infinity). 실측 172건은 둘이 모두 같았지만
+    # (2026-11-28 ICN→NRT), 서버가 첫 줄에 다른 운임을 주면 갈린다. 가격을 주지 않은 운임(unpricedType, 금액 0)은 가격 없음으로 본다
+    first = result.pricing_options[0] if result.pricing_options else None
+    price = first.price.amount if first is not None and first.price is not None and not first.unpriced_type else None
+    durations = [leg.duration_in_minutes for leg in result.legs]
+    duration = None if not durations or any(d is None for d in durations) else sum(d or 0 for d in durations)
+    departure = _local_minute(result.legs[0].departure) if result.legs else None
+    price_key = (price is None, price if price is not None else 0.0)
+    duration_key = (duration is None, duration or 0)
+    departure_key = (departure is None, departure or '')
     if sort == '출발시각':
-        value: object = _local_minute(result.legs[0].departure) if result.legs else None
-    elif sort == '소요시간':
-        durations = [leg.duration_in_minutes for leg in result.legs]
-        value = None if not durations or any(duration is None for duration in durations) else sum(d or 0 for d in durations)
-    else:
-        value = round(result.price.raw) if result.price and result.price.raw is not None else None
-    return value is None, value if value is not None else 0
+        return departure_key, price_key, duration_key
+    if sort == '소요시간':
+        return duration_key, price_key, departure_key
+    return price_key, duration_key, departure_key
 
 
 def search_flights(
@@ -460,7 +477,8 @@ def _offers(
     """
     def offer(agent_id: str | None, amount: float | None, url: str | None, fare_name: str | None = None) -> SkyscannerOffer:
         agent = agents.get(agent_id) if agent_id else None
-        total = round(amount) if amount is not None else None
+        # 웹은 금액을 올림해 보여 준다 (Math.ceil, 2026-11-28)
+        total = math.ceil(amount) if amount is not None else None
         return SkyscannerOffer(
             seller=agent.name if agent else None,
             seller_type=('항공사' if agent.is_carrier else '여행사') if agent and agent.is_carrier is not None else None,

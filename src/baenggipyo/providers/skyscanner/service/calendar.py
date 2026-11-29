@@ -1,5 +1,7 @@
 """날짜별 최저가 (`calendar`)."""
 
+import math
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -72,8 +74,9 @@ def get_calendar(client: SkyscannerClient, origin: SkyscannerPlace, destination:
             destination_relevant_flight_sky_id=destination.sky_id,
         )
     response = client.run_request_search_intent_pricecalendar_v1(payload)
+    # 웹 달력도 금액을 올림해 보여 준다 (Math.ceil, 2026-11-28)
     days = [
-        CalendarDay(date=day.day, min_price_per_adult_krw=round(day.price))
+        CalendarDay(date=day.day, min_price_per_adult_krw=math.ceil(day.price))
         for day in (response.flights.days if response.flights else [])
         if day.day.startswith(month) and day.price is not None
     ]
