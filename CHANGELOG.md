@@ -12,6 +12,12 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 - 프록시 환경 변수(`HTTPS_PROXY`·`ALL_PROXY`)가 없으면 바로 연결하지 않고 OS 프록시 설정(VPN·회사 PAC 포함)을 쓴다. 바로 연결하려면 `NO_PROXY=*` 로 실행한다
 - 파이썬에서 `NaverClient`·`SkyscannerClient` 의 메서드가 `CorsBlockedError`·`CertificateError`·`BrowserUnavailableError`·`EntryPageError` 를 낼 수 있고, 첫 요청 때 첫 화면 차단으로 `RateLimitedError(reason='blocked')` 도 낸다. `should_retry_idempotent` 는 시간 초과·네트워크 오류·응답 중 끊김만 재시도해 `ProxyError`·`UnsupportedProtocol`·`LocalProtocolError` 는 더는 재시도하지 않고, 네이버 `url_schema='http'` 는 브라우저가 막는다. 쓰는 쪽에서 이 예외를 잡는다
 - 파이썬에서 `NaverClient`·`SkyscannerClient` 에 넘기던 `user_agent` 인자와 `DEFAULT_USER_AGENT` 상수를 지웠다. User-Agent 는 브라우저가 붙이며, `user_agent=` 를 넘기면 검증 에러가 난다
+- 네이버 국제선은 기본이 카드혜택 끔이라 카드 할인 운임이 오지 않는다. `card_discount_*` 와 결제수단 조건 판매처 운임(`flight` 의 `payment_condition`)은 `--card` 를 줄 때만 나온다
+- 네이버 `flight` 의 `offers` 가 싼 순이 아니라 네이버 순서(공식 판매처가 맨 위)다. 대표 가격 운임과 가장 싼 운임은 `--limit` 에 잘려도 들어가고, 예약 링크(`--offer-urls`)는 가장 싼 운임(결제수단 조건 없는 운임 먼저)부터 붙는다
+- 네이버 국제선 가격(`price_per_adult_krw`·`total_price_krw`, `flight` 의 `offers`)의 뜻이 바뀌었다. 웹처럼 이벤트 할인(`promotionTotalFare`)을 반영한 값이라 전에 받던 값(할인 전 정가)보다 낮을 수 있다. 정가는 `regular_*` 로 본다
+- 네이버 `search flights --sort 가격`(기본)이 웹의 '카드혜택 끔' 가격순과 같아졌다. 소아·유아가 있어도 합계 순으로 바뀌지 않으니, 가족 합계가 싼 순은 `--sort 합계`(`total`)로 고른다
+- 스카이스캐너 `search flights` 에서 성인 9명 이상은 `INVALID_ARGUMENT` 다 (성인은 8명까지, 성인 9명뿐이면 `message` 가 네이버를 안내한다). 전에는 성공하고 0건이었다
+- 스카이스캐너 `search airports` 가 웹 자동완성과 같은 후보를 준다. '부산' 은 도시 `PUSA` 후보가 아니라 김해 공항 `PUS` 로 해석되고, 웹이 근처 공항으로 보여 주는 후보(울산 `USN` 등)는 `near` 가 붙은 공항으로 나온다. 이름 해석에는 쓰지 않는다
 
 ### 추가
 
@@ -20,6 +26,11 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 - 에러 code `BROWSER_UNAVAILABLE`(Chromium 이 없거나 띄우지 못함)·`BROWSER_INSTALL_FAILED`(`install-browser` 가 받지 못함)
 - 사이트 첫 화면이 막혔을 때 `UPSTREAM_ERROR` 에 `blocked: true`(스카이스캐너는 봇 차단처럼 쿨다운을 걸고 `RATE_LIMITED`), 프록시·인증서 오류에는 `NETWORK_ERROR` 와 설정 안내 `hint`
 - 첫 화면 문서의 HTTP 상태 코드 때문에 낸 에러에 `entry_page: true` 와 `status` (API 응답의 HTTP 에러와 구별한다), Chromium 이 제시간에 뜨지 않은 `BROWSER_UNAVAILABLE` 에 `reason: "LAUNCH_TIMEOUT"`
+- 네이버 `search flights --sort` 의 `합계`(`total`): 소아·유아까지 모든 승객 합계 순 (웹에 없는 정렬). 가격순 앞 `--limit` 의 3배(국내선은 받은 `--limit` 편) 안에서 세우고, 받은 수가 그만큼이면 `notes` 로 알린다. 국제선은 성인만이고 카드혜택 끔이면 가격순과 같아 3배를 받지 않고, 국내선은 소아·유아가 있을 때만 합계 안내(한 줄)를 낸다
+- 네이버 `search flights`·`flight` 의 `--card`: 카드·간편결제 할인 운임도 받는다 (국제선, 웹 카드혜택 켬과 같다). `search flights --card` 로 찾은 항공권을 `--card` 없이 `flight` 에 넣어 못 찾으면 `FARE_UNAVAILABLE` 의 hint 가 `--card` 를 권한다
+- 네이버 국제선 `--full` 의 `regular_price_per_adult_krw`·`regular_total_price_krw`: 이벤트 할인 전 정가 (할인이 없으면 키 없음). `flight` 의 `offers[]` 에는 `--full` 없이도 나온다. 할인가를 썼는데 정가를 모르면 `null`
+- 스카이스캐너 `search airports` 후보의 `near`(검색한 장소 이름)·`distance_km`: 근처 공항일 때만. 기준 장소 이름을 모르면 `near: null`
+- 네이버 `flight` 의 `offers[].ad`: 웹이 판매사 목록 광고 칸에 보여 주는 실시간이 아닌 운임(항공사 공식 등)도 `ad: true` 로 낸다. 전에는 뺐다. 대표 가격·가장 싼 운임에는 쓰지 않고, `seller_count` 가 `search flights` 와 같아진다 (국내선 `flight` 의 `seller_count` 도 광고 판매처를 센다)
 
 ### 변경
 
@@ -27,12 +38,18 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 - 네이버는 브라우저가 보내는 CORS 사전 요청과 첫 화면이 스스로 보내는 요청도 요청 제한에 센다. 명령을 몰아 부르면 분당 상한에 더 빨리 닿는다
 - 스카이스캐너 봇 차단(`RATE_LIMITED`, `reason: blocked`)의 `hint` 를 "그동안 다른 소스를 쓰세요" 로 줄였다
 - 보장하는 Python 을 3.11~3.14 로 명시함. CI 가 Windows·macOS·Linux 에서 네 버전을 모두 확인한다. 3.15 는 확인한 뒤 보장한다. 패키지의 `requires-python` 에는 상한을 두지 않는다 (두면 새 Python 의 pip 가 옛 버전을 에러 없이 받는다). 설치 스크립트는 보장 범위의 Python 으로 설치한다
+- 네이버 `explore` 가 인기 100곳이 아니라 조건에 맞는 모든 목적지에서 싼 순으로 고른다 (웹과 같다. `--limit` 최대 100 은 그대로). 웹처럼 소요시간 24시간 이하·지도에 놓을 수 있는 목적지만 낸다
+- 네이버 국내선 `search flights` 의 기본 정렬·좌석이 웹 기본과 같다: 출발시각순(가는 편 빠른 순, 오는 편 늦은 순)·좌석 전체(`search.cabin` 이 `전체`). 전에는 가격순·일반석이었다. 싼 편은 `--sort price`, 일반석만은 `--cabin economy`
+- 스카이스캐너 `search flights` 정렬이 같은 값일 때 웹과 같은 2·3차 기준을 따른다 (가격순은 가격 → 소요시간 → 출발, 소요시간순은 소요시간 → 가격 → 출발, 출발시각순은 출발 → 가격 → 소요시간). 가격은 올림하기 전 값으로 세운다
 
 ### 수정
 
 - 요청 제한 상태 파일(`<state_dir>/ratelimit/<소스>.json`)에 아주 큰 정수가 있으면 그 소스의 모든 명령과 `limits`·`limits --reset` 이 `INTERNAL_ERROR` 로 실패하거나, 스카이스캐너가 쿨다운 중에 다시 막힐 때 명령이 멈추던 문제. 이제 깨진 값으로 보고 버린다
 - `FARE_UNAVAILABLE` 에러에서 소스가 알려 주지 않은 `fare_status`·`reason` 이 키째 빠지던 문제. 이제 모름이라 `null` 로 낸다
 - 서버 오류 본문을 에러 `message` 에 실을 때 HTML 스크립트의 JS 문자열 안 JSON(`"{\"token\":\"…\"}"`), `Authorization: Bearer …`, 이어진 쿠키(`Cookie: a=…; b=…`)의 두 번째 값부터가 가려지지 않던 문제
+- 네이버 국제선 항공권 `url` 이 상세 화면을 열지 못하던 문제. 이제 그 항공권을 고른 웹 상세 화면(판매사 선택)이 바로 열린다
+- 네이버 국내선 같은 날 왕복에서 탈 수 없는 오는 편(가는 편 도착 전에 떠나는 편)이 나오던 문제. 오는 편은 가장 이른 가는 편 도착 뒤 출발만 받고 `notes` 로 알리며, 맞지 않는 짝을 `flight` 에 넣으면 `INVALID_ARGUMENT` 다
+- 스카이스캐너 금액(`search flights`·`flight` 의 가격·`offers`, `calendar`)이 웹처럼 올림이다. 전에는 반올림이라 웹 화면보다 1원 작을 수 있었다
 
 ## 0.8.0 — 2026-11-08
 
