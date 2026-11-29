@@ -20,11 +20,13 @@ from baenggipyo.providers.skyscanner.service.common import (
     SkyscannerPlace,
 )
 
+from typing import NamedTuple
+
 
 def _is_city(place: SkyscannerAutosuggestPlaceModel) -> bool:
     if place.city_id:
         return place.place_id == place.city_id
-    # CityId 가 빈 도시 후보가 있다 ('부산' 의 PUSA, 2026-10-12 실측). 도시는 GeoId 가 자기 컨테이너다
+    # CityId 가 빈 도시 후보가 있다 (OSAA·BUCH). 도시는 GeoId 가 자기 컨테이너다
     return bool(place.geo_id) and place.geo_id == place.geo_container_id
 
 
@@ -45,22 +47,60 @@ def _code(place: SkyscannerAutosuggestPlaceModel) -> str:
     return _iata_code(place) or place.place_id
 
 
-def _autosuggest(client: SkyscannerClient, query: str) -> list[SkyscannerAutosuggestPlaceModel]:
+class _Candidate(NamedTuple):
+    place: SkyscannerAutosuggestPlaceModel
+    nearby: bool = False  # 근처 공항 후보인지
+    near: str | None = None  # 근처 공항이면 검색한 장소 이름 (모르면 None)
+    distance_km: float | None = None
+
+
+def _nearby(outer: SkyscannerAutosuggestPlaceModel) -> _Candidate | None:
+    """`GENERAL_SEARCH_V2` 항목의 근처 공항 후보. 웹도 이 항목을 안쪽 `AirportInformation` 으로 바꿔 보여 준다 (2026-11-27 실측).
+
+    안쪽 빈 글자는 모름이다. 도시 이름은 null, 나라 이름은 바깥과 나라 코드가 같을 때만 바깥 값을 쓴다. 안쪽 엔티티 ID 가 없으면 뺀다. 웹은 바깥 장소 이름을 거리 문구에만 써서 이름이 비어도 안쪽 공항은 보이므로 남기고, 기준 장소 이름이 없으면 near 는 null 이다 (2026-11-28 웹 번들 확인).
+    """
+    inner = outer.airport_information
+    if inner is None or not inner.geo_id:
+        return None
+    country_name = inner.country_name or None
+    if country_name is None and inner.country_id and outer.country_id == inner.country_id:
+        country_name = outer.country_name or None
+    # 거리는 안쪽 AirportInformation.Distance 에 온다 ('부산' → 울산 61.966 km, 2026-11-27 실측). 바깥 항목에는 없다
+    distance = inner.distance
+    kilometres = round(distance.value, 1) if distance and distance.value is not None and distance.unit_code == 'kilometre' else None
+    place = inner.model_copy(update={'city_name': inner.city_name or None, 'country_name': country_name})
+    return _Candidate(place, True, outer.place_name or None, kilometres)
+
+
+def _autosuggest(client: SkyscannerClient, query: str) -> list[_Candidate]:
     response = client.run_request_autosuggest_search_search_flight_v1(
         SkyscannerAutosuggestSearchSearchFlightV1RequestParameterModel(query=query)
     )
-    # 나라 후보와 엔티티 ID 가 없는 후보는 검색에 쓸 수 없다. 같은 엔티티가 거듭 오기도 해('서울' 은 SELA 가 3번, 2026-10-12 실측) 처음 것만 둔다
-    places: list[SkyscannerAutosuggestPlaceModel] = []
-    seen: set[str] = set()
+    # 나라 후보와 엔티티 ID 가 없는 후보는 검색에 쓸 수 없다. 같은 엔티티가 거듭 오면 처음 것만 둔다.
+    # 근처 공항 후보가 같은 공항의 일반 후보를 지우면 그 이름으로 해석하지 못하므로(_resolve_place 는 근처 공항을 뺀다) 일반 후보와 근처 공항 후보를 따로 센다
+    candidates: list[_Candidate] = []
+    seen: set[tuple[str, bool]] = set()
     for place in response.root:
-        if _is_country(place) or not place.geo_id or place.geo_id in seen:
+        if 'GENERAL_SEARCH_V2' in (place.tags or []):
+            candidate = _nearby(place)
+        elif _is_country(place) or not place.geo_id:
             continue
-        seen.add(place.geo_id)
-        places.append(place)
-    return places
+        else:
+            candidate = _Candidate(place)
+        if candidate is None or not candidate.place.geo_id:
+            continue
+        key = (candidate.place.geo_id, candidate.nearby)
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(candidate)
+    return candidates
 
 
-def _to_airport(place: SkyscannerAutosuggestPlaceModel) -> Airport:
+def _to_airport(candidate: SkyscannerAutosuggestPlaceModel | _Candidate) -> Airport:
+    # 근처 공항 후보일 때만 near·distance_km 를 넘긴다 (안 넘기면 core 가 두 키를 뺀다: 해당 없음)
+    place = candidate.place if isinstance(candidate, _Candidate) else candidate
+    nearby = {'near': candidate.near, 'distance_km': candidate.distance_km} if isinstance(candidate, _Candidate) and candidate.nearby else {}
     return Airport(
         code=_iata_code(place),
         type='도시' if _is_city(place) else '공항',
@@ -68,6 +108,7 @@ def _to_airport(place: SkyscannerAutosuggestPlaceModel) -> Airport:
         city=place.city_name,
         country=place.country_name,
         domestic=place.country_id == KOREA_COUNTRY_ID if place.country_id else None,
+        **nearby,
     )
 
 
@@ -84,12 +125,14 @@ def _to_place(place: SkyscannerAutosuggestPlaceModel) -> SkyscannerPlace:
 
 def search_airports(client: SkyscannerClient, query: str, *, limit: int) -> AirportSearchResult:
     """이름이나 코드로 공항·도시 후보를 찾는다 (요청 1회). 도시의 `airports` 는 스카이스캐너가 주지 않아 null 이다."""
-    airports = [_to_airport(place) for place in _autosuggest(client, query)][:limit]
+    airports = [_to_airport(candidate) for candidate in _autosuggest(client, query)][:limit]
     return AirportSearchResult(query=query, returned=len(airports), airports=airports)
 
 
 def _resolve_place(client: SkyscannerClient, text: str) -> SkyscannerPlace:
-    return _to_place(pick_place(text, _autosuggest(client, text.strip()), _to_airport))
+    # 근처 공항 후보는 사용자가 말한 곳이 아니라 이름 해석에 넣지 않는다 ('부산' 에 울산을 고르면 안 된다)
+    places = [candidate.place for candidate in _autosuggest(client, text.strip()) if not candidate.nearby]
+    return _to_place(pick_place(text, places, _to_airport))
 
 
 def resolve_places(client: SkyscannerClient, *texts: str) -> list[SkyscannerPlace]:

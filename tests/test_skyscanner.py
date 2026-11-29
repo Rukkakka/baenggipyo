@@ -57,27 +57,40 @@ def test_bot_block_sets_cooldown_and_next_call_never_reaches_server() -> None:
 
 # --- 공항 해석 ---
 
-def test_city_candidate_with_empty_city_id_is_one_city() -> None:
-    # 도시 후보가 CityId 가 빈 GENERAL_SEARCH_V2 후보로도 온다 (2026-10-12 실측 원본에서 쓰는 필드만 남겼다). '부산' 은 그것만 와서 PlaceId == CityId 로만
-    # 보면 공항 PUSA 가 되고, '서울' 은 보통 도시 후보 뒤에 같은 엔티티로 두 번 더 와서 도시로만 보면 서울이 세 곳(AIRPORT_AMBIGUOUS)이 된다
-    def place(place_id: str, name: str, iata: str, city_id: str, geo_id: str, container_id: str) -> dict[str, str]:
+def test_nearby_airport_candidates_are_shown_but_not_resolved() -> None:
+    # GENERAL_SEARCH_V2 항목은 검색한 장소가 아니라 안쪽 AirportInformation 의 근처 공항이다 (2026-11-27 실측 원본에서 쓰는 필드만 남겼다).
+    # 웹처럼 근처 공항으로 보여 주고(기준 장소·거리 붙임) 이름 해석에는 넣지 않는다. 안쪽 도시·나라 이름은 빈 글자로 온다
+    def place(place_id: str, name: str, iata: str, city_id: str, geo_id: str, container_id: str) -> dict[str, object]:
         return {'PlaceId': place_id, 'PlaceName': name, 'IataCode': iata, 'CityId': city_id, 'CityName': name.split()[0], 'CountryId': 'KR',
                 'GeoId': geo_id, 'GeoContainerId': container_id}
 
-    seoul = place('SELA', '서울', 'SEL', '', '27538638', '27538638')
+    def nearby(outer: dict[str, object], inner_id: str, inner_name: str, geo_id: str, distance: float) -> dict[str, object]:
+        inner = {'PlaceId': inner_id, 'PlaceName': inner_name, 'CountryId': 'KR', 'CityId': '', 'IataCode': '', 'CountryName': '', 'CityName': '',
+                 'GeoId': geo_id, 'GeoContainerId': '1', 'Distance': {'Value': distance, 'UnitCode': 'kilometre'}}
+        return {**outer, 'Tags': ['GENERAL_SEARCH_V2'], 'CountryName': '대한민국', 'AirportInformation': inner}
+
+    seoul = {**place('SELA', '서울', 'SEL', 'SELA', '27538638', '27538638'), 'CountryName': '대한민국'}
+    busan_outer = place('PUSA', '부산', 'PUS', '', '27546072', '27546072')
     bodies = {
-        '부산': [place('PUS', '부산 김해', '', 'PUSA', '128667080', '27546072'), place('PUSA', '부산', 'PUS', '', '27546072', '27546072')],
-        '서울': [{**seoul, 'CityId': 'SELA'}, place('GMP', '서울 김포', '', 'SELA', '128668604', '27538638'), seoul, seoul],
+        '부산': [place('PUS', '부산 김해', '', 'PUSA', '128667080', '27546072'), nearby(busan_outer, 'USN', '울산', '128669101', 61.966)],
+        '서울': [seoul, place('GMP', '서울 김포', '', 'SELA', '128668604', '27538638'), nearby(seoul, 'CJJ', '청주', '128668001', 90.0)],
     }
     client = SkyscannerClient(rate_limit=RateLimitPolicy(min_interval=0))
     client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(
         lambda request: httpx.Response(200, json=bodies[request.url.path.rsplit('/', 1)[1]])
     ))
     with client:
-        found = {query: [(airport.code, airport.type) for airport in search_airports(client, query, limit=10).airports] for query in bodies}
+        found = {
+            query: [(airport.code, airport.type, airport.city, airport.near, airport.distance_km)
+                    for airport in search_airports(client, query, limit=10).airports]
+            for query in bodies
+        }
         resolved = {query: resolve_places(client, query)[0] for query in bodies}
-    assert found == {'부산': [('PUS', '공항'), ('PUS', '도시')], '서울': [('SEL', '도시'), ('GMP', '공항')]}
-    assert [(city.type, city.sky_id) for city in resolved.values()] == [('city', 'PUSA'), ('city', 'SELA')]
+    assert found == {
+        '부산': [('PUS', '공항', '부산', None, None), ('USN', '공항', None, '부산', 62.0)],
+        '서울': [('SEL', '도시', '서울', None, None), ('GMP', '공항', '서울', None, None), ('CJJ', '공항', None, '서울', 90.0)],
+    }
+    assert [(place.type, place.sky_id) for place in resolved.values()] == [('airport', 'PUS'), ('city', 'SELA')]
 
 
 # --- 항공권 ID ---

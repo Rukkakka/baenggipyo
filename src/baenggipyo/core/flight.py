@@ -279,9 +279,20 @@ class Airport(FlightModel):
         bool | None,
         Field(description='한국 국내 공항·도시인지')
     ] = None
+    near: Annotated[
+        str | None,
+        Field(description='근처 공항이면 검색한 장소 이름 (예: 부산). 스카이스캐너 자동완성이 근처 공항으로 보여 준 후보만. 근처 공항인데 그 장소 이름을 모르면 null. 근처 공항이 아니면 키가 없다')
+    ] = None
+    distance_km: Annotated[
+        float | None,
+        Field(description='근처 공항이면 그 장소에서의 거리 (km, 소수 첫째 자리). 근처 공항인데 거리를 모르면 null')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
-        return frozenset({'airports'}) if self.type == '공항' else frozenset()
+        fields = {'airports'} if self.type == '공항' else set()
+        if 'near' not in self.model_fields_set:
+            fields |= {'near', 'distance_km'}
+        return frozenset(fields)
 
 
 class AirportSearchResult(BaseModel):
@@ -345,7 +356,8 @@ def pick_place(text: str, candidates: list[CandidateT], to_airport: Callable[[Ca
     """출발·도착지 입력에 맞는 자동완성 후보 하나를 고른다. 두 소스가 같은 규칙을 쓴다.
 
     - 3글자 코드면 같은 코드의 공항을 먼저 고르고(ICN, BKK), 공항이 없으면 도시(SEL, TYO)를 고른다.
-    - 이름이면 이름이 똑같은 도시, 없으면 이름이 똑같은 공항을 고른다. 그래도 정하지 못하면 후보가 하나일 때만 그것을 쓴다.
+    - 이름이면 이름이 똑같은 도시, 없으면 이름이 똑같은 공항, 없으면 도시 이름이 입력과 같은 공항이 하나뿐일 때 그 공항을 고른다
+      (스카이스캐너 '부산' → 부산 김해). 그래도 정하지 못하면 후보가 하나일 때만 그것을 쓴다.
     - 고른 도시의 공항이 하나뿐이면 그 공항으로 찾는다 (`_only_airport`, 네이버 '인천' → 인천국제공항).
     - 이름이 똑같은 후보가 없어도 후보가 모두 같은 공항 하나를 가리키면 그 공항을 고른다 (`_same_airport`, 네이버 '김해' → 김해국제공항).
     - 이름이 똑같은 후보가 여럿이면 고르지 않는다 (네이버 '포틀랜드' → 도시 PDX·PWM 이 이름까지 같다, 2026-10-12 실측).
@@ -380,6 +392,12 @@ def pick_place(text: str, candidates: list[CandidateT], to_airport: Callable[[Ca
             return _only_airport(exact[0], airports) or exact[0][0]
         if exact:
             raise AirportAmbiguousError(text, [candidate_label(airport) for _, airport in exact[:MAX_CANDIDATES]], len(exact))
+    if not is_code:
+        # 이름이 똑같은 도시·공항이 없어도 도시 이름이 입력과 같은 공항이 하나뿐이면 그 공항이다 (스카이스캐너 '부산' → 부산 김해 PUS.
+        # 자동완성에 부산 도시 후보가 없고 김해 공항과 근처 공항 울산만 온다, 2026-11-27 웹 대조)
+        in_city = [candidate for candidate, airport in airports if airport.type == '공항' and airport.city == text]
+        if len(in_city) == 1:
+            return in_city[0]
     if not candidates:
         raise AirportNotFoundError(text)
     labels = [candidate_label(airport) for _, airport in airports[:MAX_CANDIDATES]]
