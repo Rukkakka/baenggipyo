@@ -154,11 +154,11 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 
 모델은 `core/flight.py` 에 있고 필드 의미는 각 필드의 `description` 이 기준이다. 모두 `FlightModel` 을 상속해
 `not_applicable_fields()` 로 해당 없는 키를 뺀다. 소스에만 있는 필드는 소스 서브클래스에 둔다 (네이버 `NaverItinerary` 의
-`card_discount_*`, `NaverOffer` 의 `payment_condition`, 스카이스캐너 `SkyscannerItinerary` 의 `self_transfer`, `SkyscannerDestination` 의 `sky_code`).
+`card_discount_*`·`regular_*`(할인이 없으면 키 없음, 할인가를 썼는데 정가를 모르면 `null`), `NaverOffer` 의 `payment_condition`·`ad`, 스카이스캐너 `SkyscannerItinerary` 의 `self_transfer`, `SkyscannerDestination` 의 `sky_code`).
 
 | 모델 | 쓰는 명령 | 필드 | 키를 빼는 경우 |
 | --- | --- | --- | --- |
-| `Airport` | `search airports` | `code`, `type`(`공항`·`도시`), `name`, `city`, `country`, `airports`, `domestic` | 공항의 `airports` |
+| `Airport` | `search airports` | `code`, `type`(`공항`·`도시`), `name`, `city`, `country`, `airports`, `domestic`, `near`, `distance_km` | 공항의 `airports`, 근처 공항이 아닌 후보의 `near`·`distance_km` (근처 공항인데 기준 장소 이름·거리를 모르면 `null`) |
 | `SearchLeg` | `search flights` 의 `search.legs[]` | `origin`, `destination`, `date` | — |
 | `Segment` | (여정 안) | `airline_code`, `airline`, `flight_number`, `operating_airline_code`, `operating_airline`, `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`, `aircraft` | 공동운항이 아니면 `operating_*` |
 | `Journey` | (항공권 안) | `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`(경유 대기 포함), `stops`, `stopover_airports`, `segments` | — |

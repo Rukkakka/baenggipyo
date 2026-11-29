@@ -103,7 +103,9 @@ CI 는 여전히 실제 API 를 부르지 않는다.
 - **무엇을 부르나:** 두 소스의 `search airports`·`search flights`·`flight`·`calendar`·`explore` 를 국제선·국내선으로 (편도, 30일 뒤,
   결과가 0건일 리 없는 인기 노선). 네이버 국내선은 왕복도 부른다. 결과 모양(`legs[]`)과 요청(오는 편 검색, 두 편 예약 가격)이 편도와
   다르다. 네이버는 출발 시각대(`--depart-time`·`--return-time`)를 건 국제선 편도·국내선 왕복 검색도 부른다. 서버 필터라 필터 키가 바뀌어
-  무시되면 결과가 그대로 나와 다른 검색으로는 모른다 (스카이스캐너는 baenggipyo 가 걸러 부르지 않는다). `flight` 는 바로 앞 검색의 첫 항공권
+  무시되면 결과가 그대로 나와 다른 검색으로는 모른다 (스카이스캐너는 baenggipyo 가 걸러 부르지 않는다). 같은 까닭으로 네이버 국내선
+  같은 날 왕복(`--sort 출발시각`)도 부른다. 오는 편 검색에 가는 편 중 가장 이른 도착 뒤 출발만 받는 서버 필터(`arrivalTypeTimeFilter`)를 건다.
+  출발시각순이라 필터가 무시되면 이른 오는 편이 보인다. `flight` 는 바로 앞 검색의 첫 항공권
   ID(국내선 왕복은 가는 편·오는 편 첫 ID 둘)로 부른다. 날짜는 한국 시간으로 센다. 묶음은 네이버, 스카이스캐너
   국제선, 스카이스캐너 국내선 셋이고 러너를 나눈다. 스카이스캐너 명령을 모두 부르면 40번 남짓이라 한 러너로는 시간당 상한(30회)에 막혀 한 시간
   넘게 기다린다. 막힌 묶음을 다른 러너로 다시 돌리지는 않는다 (막힌 날은 확인 못 함으로 남긴다). 네이버는 ubuntu 러너, 스카이스캐너 두 묶음은
@@ -117,7 +119,7 @@ CI 는 여전히 실제 API 를 부르지 않는다.
   | 판정 | 기준 |
   | --- | --- |
   | 정상 | exit 0, 결과 1건 이상 |
-  | 고장 | `PARSE_ERROR`·`INTERNAL_ERROR`·`NOT_FOUND`·`BROWSER_UNAVAILABLE`(`LAUNCH_TIMEOUT` 은 뺀다)·4xx(첫 화면 404 포함)·첫 화면이 다른 출처로 넘어감·`entry_page` 가 없는 500(API 응답 500) `UPSTREAM_ERROR` 같은 에러, 결과 0건, JSON 이 아닌 출력, 결과 파일 없음(조회 잡 실패), 출발 시각대를 건 검색에 그 시각대 밖 항공권(끝 시 정각 출발은 뺀다) |
+  | 고장 | `PARSE_ERROR`·`INTERNAL_ERROR`·`NOT_FOUND`·`BROWSER_UNAVAILABLE`(`LAUNCH_TIMEOUT` 은 뺀다)·4xx(첫 화면 404 포함)·첫 화면이 다른 출처로 넘어감·`entry_page` 가 없는 500(API 응답 500) `UPSTREAM_ERROR` 같은 에러, 결과 0건, JSON 이 아닌 출력, 결과 파일 없음(조회 잡 실패), 출발 시각대를 건 검색에 그 시각대 밖 항공권(끝 시 정각 출발은 뺀다), 같은 날 왕복에 가는 편 중 가장 이른 도착보다 먼저 떠나는 오는 편(같은 시각은 정상) |
   | 확인 못 함 | `RATE_LIMITED`(봇 차단·요청 제한), `NETWORK_ERROR`, 502·503 같은 서버 일시 오류이거나 `SEARCH_INCOMPLETE` 이거나 사이트 첫 화면이 접속을 막은(`blocked: true`, 첫 화면 401·403·451) `UPSTREAM_ERROR`, 첫 화면 문서 5xx(`entry_page: true` 이고 `status` 500 이상) `UPSTREAM_ERROR`, Chromium 이 제시간에 뜨지 않은(`reason: LAUNCH_TIMEOUT`) `BROWSER_UNAVAILABLE`, `FARE_UNAVAILABLE`(검색 직후 매진), 5분 안에 끝나지 않음, 앞 검색이 결과를 주지 않아 건너뛴 상세, 판매처를 모두 뺀 까닭을 `notes` 로 알린 상세(`offers` 0건) |
 
   API 응답 500(`entry_page` 가 없는 `UPSTREAM_ERROR`)은 고장으로 본다. 두 소스 모두 요청 형식이 맞지 않으면 늘 같은 500 을 줘서(네이버는 헤더가 빠지면, 스카이스캐너 달력은 도시를 `SEL` 로
