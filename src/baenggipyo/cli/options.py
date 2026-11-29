@@ -23,6 +23,7 @@ SORT_ALIASES: dict[str, str] = {
     'price': '가격',
     'departure': '출발시각',
     'duration': '소요시간',
+    'total': '합계',
 }
 # flight 가 기본으로 예약 링크를 붙이는 판매처 운임 수. 링크 하나가 수백~천 자라 최저가 운임에만 붙인다
 DEFAULT_OFFER_URLS: int = 1
@@ -74,6 +75,6 @@ OfferUrlsOption = Annotated[
     typer.Option(
         '--offer-urls',
         min=0,
-        help='예약 링크를 붙일 판매처 운임 수. 앞에서부터 세고 뒤 운임은 url 키가 없다 (기본 1: 맨 앞 운임만, 0 이면 링크 없이)',
+        help='예약 링크를 붙일 판매처 운임 수. 가장 싼 운임부터 세고 나머지 운임은 url 키가 없다 (기본 1: 가장 싼 운임만, 0 이면 링크 없이)',
     ),
 ]

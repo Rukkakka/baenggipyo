@@ -1,6 +1,7 @@
 """항공권 검색과 판매처별 가격 (`search flights`, `flight`)."""
 
 import re
+from collections.abc import Callable
 
 from pydantic import Field
 
@@ -16,8 +17,6 @@ from baenggipyo.core.flight import (
     Segment,
     compact_datetime,
     seconds_to_minutes,
-    shown_offers,
-    url_omitted_notes,
 )
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
@@ -38,6 +37,7 @@ from baenggipyo.providers.naver.api.response.flight import (
     NaverFareModel,
     NaverFlightInternationalSearchFlightsResponseModel,
     NaverItineraryModel,
+    NaverPassengerFareModel,
     NaverSearchStatusModel,
 )
 from baenggipyo.providers.naver.service.common import (
@@ -64,8 +64,10 @@ from baenggipyo.providers.naver.service.common import (
     flight_number_of,
     hour_slots,
     incomplete_note,
+    is_ad_ota,
     no_sellers_error,
     partner_names,
+    price_sort_key,
     results_url,
     seller_type_of,
     trip_type_of,
@@ -102,6 +104,12 @@ LOCATION_TYPE_BY_LETTER: dict[str, Literal['airport', 'city']] = {
 }
 
 
+CARD_ONLY_MISSING_HINT: str = (
+    '매진됐거나 검색 결과가 만료된 항공권입니다. search flights 에 --card 를 줘서 찾은 항공권이면 flight 에도 --card 를 주고 다시 부르세요. '
+    '아니면 이 항공권은 빼고 search flights 로 다시 찾으세요'
+)
+
+
 NO_RESULT_NOTE: str = (
     '조건에 맞는 항공권이 없습니다 (매진인지, 운항하지 않는지, 판매처가 결과를 주지 않았는지는 알 수 없습니다). '
     '잠시 뒤 같은 조건으로 다시 찾거나, 직항·항공사·시각대·좌석 등급 조건이나 날짜를 바꿔 찾아 보세요'
@@ -113,24 +121,64 @@ class NaverItineraryDetail(NaverItinerary):
 
     offers: Annotated[
         list[NaverOffer],
-        Field(description='판매처별 가격. 모든 결제수단 운임을 싼 순으로 먼저, 결제수단 조건이 있는 운임을 싼 순으로 뒤에')
+        Field(description='판매처별 가격. 네이버가 주는 순서로 광고 운임(ad)이 맨 위, 그다음 모든 결제수단 운임, 그다음 결제수단 조건이 있는 운임이다. '
+            '가장 싼 운임은 --limit 에 잘려도 넣는다')
     ]
 
 
+def _shown_fare(passenger: NaverPassengerFareModel | None) -> int | None:
+    """승객 유형 하나의 1인 운임. 웹처럼 이벤트 할인 뒤 운임(`promotionTotalFare`)이 0 보다 크면 그 값, 아니면(0·null·키 없음) `totalFare`.
+
+    소아·유아는 할인이 없어도 0 으로 오는 일이 많다 (2026-11-27 ICN↔NRT: 성인 totalFare 288600·promotionTotalFare 268600, 소아 0).
+    """
+    if passenger is None:
+        return None
+    if passenger.promotion_total_fare is not None and passenger.promotion_total_fare > 0:
+        return passenger.promotion_total_fare
+    return passenger.total_fare
+
+
+def _regular_fare(passenger: NaverPassengerFareModel | None) -> int | None:
+    return passenger.total_fare if passenger is not None else None
+
+
 def _adult_fare(fare: NaverFareModel | None) -> int | None:
-    return fare.adult.total_fare if fare is not None and fare.adult is not None else None
+    return _shown_fare(fare.adult) if fare is not None else None
 
 
-def _total_fare(fare: NaverFareModel, conditions: NaverFlightConditions) -> int | None:
-    """모든 승객 합계. 승객 유형의 1인 운임이 하나라도 없으면 None (추측하지 않는다)."""
+def _sum_fares(
+    fare: NaverFareModel,
+    conditions: NaverFlightConditions,
+    pick: Callable[[NaverPassengerFareModel | None], int | None],
+) -> int | None:
+    """인원이 있는 승객 유형의 (1인 운임 × 인원) 합. 1인 운임이 하나라도 없으면 None (추측하지 않는다)."""
     total = 0
     for passenger, count in ((fare.adult, conditions.adults), (fare.child, conditions.children), (fare.infant, conditions.infants)):
         if count == 0:
             continue
-        if passenger is None or passenger.total_fare is None:
+        price = pick(passenger)
+        if price is None:
             return None
-        total += passenger.total_fare * count
+        total += price * count
     return total
+
+
+def _total_fare(fare: NaverFareModel, conditions: NaverFlightConditions) -> int | None:
+    """모든 승객 합계 (할인 반영). 승객 유형의 1인 운임이 하나라도 없으면 None."""
+    return _sum_fares(fare, conditions, _shown_fare)
+
+
+def _regular_fields(fare: NaverFareModel | None, conditions: NaverFlightConditions) -> dict[str, object]:
+    """이벤트 할인 전 정가 필드. 인원이 있는 승객 유형 중 할인(`promotionTotalFare` > 0)을 쓴 유형이 없으면 해당 없음이라 빈 dict (키를 뺀다)."""
+    if fare is None:
+        return {}
+    passengers = ((fare.adult, conditions.adults), (fare.child, conditions.children), (fare.infant, conditions.infants))
+    if not any(count and passenger is not None and (passenger.promotion_total_fare or 0) > 0 for passenger, count in passengers):
+        return {}
+    return {
+        'regular_price_per_adult_krw': _regular_fare(fare.adult),
+        'regular_total_price_krw': _sum_fares(fare, conditions, _regular_fare),
+    }
 
 
 def general_fare(fares: list[NaverFareModel]) -> NaverFareModel | None:
@@ -224,6 +272,7 @@ def _price_fields(
     return general, {
         'total_price_krw': _total_fare(general, conditions) if general else None,
         'price_per_adult_krw': _adult_fare(general),
+        **_regular_fields(general, conditions),
         'baggage_included': _baggage(general),
         'card_discount_price_per_adult_krw': _adult_fare(discount),
         'card_discount_name': discount_info.name if discount_info else None,
@@ -250,7 +299,7 @@ def _itinerary_fields(
         'source': 'naver',
         'id': flight_id(legs, conditions, mapping.itinerary_ids),
         'url': results_url(legs, adults=conditions.adults, children=conditions.children, infants=conditions.infants,
-                           cabin=conditions.cabin, direct=conditions.direct, selected=mapping.itinerary_ids),
+                           cabin=conditions.cabin, direct=conditions.direct, selected=journey_ids),
         'trip_type': trip_type_of(legs),
         'cabin': conditions.cabin,
         'journeys': [_journey(itineraries[journey_id], status.airlines_code_map) for journey_id in journey_ids],
@@ -311,7 +360,10 @@ def _search_payload(
     version: int | None = None,
     selected: list[str] | None = None,
 ) -> NaverFlightInternationalSearchFlightsRequestPayloadModel:
-    flight_filter: dict[str, object] = {}
+    # 웹의 카드혜택 끔/켬. 웹은 검색 요청에 hasCardBenefit 를 늘 넣어 보내고 기본은 true 다 (_app 번들 hasCardBenefitFilter 기본 true,
+    # 662 청크 hasCardBenefit:D). 2026-11-27 ICN↔NRT 40건: 켜면 카드 운임이 40건 모두 오고 순서가 카드 할인가 기준, 끄면 0건이고
+    # 서버가 모든 결제수단 운임의 할인 반영 성인 1인 운임으로 가격순을 세운다. baenggipyo 기본은 끔이다 (이유는 개발 가이드 '웹과 다른 점')
+    flight_filter: dict[str, object] = {'hasCardBenefit': conditions.card_benefit}
     if conditions.airlines:
         flight_filter['airlines'] = conditions.airlines
     leg_hours = conditions.leg_hours(len(legs))
@@ -348,11 +400,6 @@ def _search_note(status: NaverSearchStatusModel | None) -> list[str]:
     return incomplete_note(status.is_completed, status.completed_partner_count, status.requested_partner_count)
 
 
-def _price_sort_key(price: int | None) -> tuple[bool, int]:
-    """가격순 정렬 키. 가격을 모르면(null) 뒤로."""
-    return price is None, price or 0
-
-
 def search_flights(
     client: NaverClient,
     legs: list[NaverLeg],
@@ -363,12 +410,14 @@ def search_flights(
 ) -> NaverFlightSearchResult[NaverItinerary]:
     """편도·왕복·다구간 항공권을 찾는다 (판매처 이름 1회 + 검색 SSE 1회, 10~20초).
 
-    서버가 건 조건(직항·좌석·항공사)은 다시 거르지 않는다. 대표 가격은 모든 결제수단 운임(A01) 최저가다. 가격순은 서버 기준(카드
-    할인 포함 최저가)이 대표 가격과 달라 `limit` 의 `PRICE_SORT_FETCH_FACTOR` 배를 받아 대표 가격(소아·유아가 있으면 합계) 순으로
-    다시 세운 뒤 자른다.
+    서버가 건 조건(직항·좌석·항공사)은 다시 거르지 않는다. 대표 가격은 모든 결제수단 운임(A01) 최저가다. 가격순은 서버가 세운
+    순서 그대로다 (`conditions.card_benefit` 이 꺼져 있으면 웹 카드혜택 끔과 같고 웹 기본은 켬이다). 합계 순만 `limit` 의 `PRICE_SORT_FETCH_FACTOR` 배를
+    받아 모든 승객 합계로 다시 세운 뒤 자른다.
     """
     conditions = conditions or NaverFlightConditions()
-    fetch_limit = limit * PRICE_SORT_FETCH_FACTOR if sort == '가격' else limit
+    # 성인만이고 카드혜택 끔이면 서버 가격순(할인 반영 성인 1인)이 합계 순서와 같아 더 받지 않는다 (2026-11-27 실측, 개발 가이드 정렬 항목)
+    total_resort = sort == '합계' and bool(conditions.children or conditions.infants or conditions.card_benefit)
+    fetch_limit = limit * PRICE_SORT_FETCH_FACTOR if total_resort else limit
     # 공항·도시 코드는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다 (flight 는 ID 에서 만들어 입력 오류가 맞으니 감싸지 않는다)
     with built_from_response('네이버 항공권 검색'):
         payload = _search_payload(legs, conditions, sort=sort, limit=fetch_limit, initial=True)
@@ -392,21 +441,21 @@ def search_flights(
     missing = len(event.fare_mappings) - len(results)
     if missing:
         notes.append(f'여정 정보가 응답에 없는 항공권 {missing}개는 뺐습니다')
-    more = len(event.fare_mappings) >= fetch_limit or len(results) > limit
-    if sort == '가격':
-        # 대표 가격이 없는 항공권(카드 조건 운임만 있음 등)은 뒤로. 같은 값이면 서버 순서를 지킨다. 받은 묶음(limit 의 3배, 많아야 150개)을 모두
-        # 출력 모델로 바꾼 뒤 세운다. 스카이스캐너처럼 원본으로 세워 앞의 limit 개만 바꿔도 3ms 남짓 아낄 뿐이다 (2026-10-23 150개 5.9ms, 50개 2.6ms)
-        # 소아·유아가 있으면 성인 1인 요금 순과 합계 순이 갈려 합계로 세운다 (2026-11-05 인천↔다낭 2/5~2/9 성인 2·소아 1·유아 1: 성인 요금
-        # 1위 합계 2,817,200원, 합계 최저 2,712,200원은 10위)
-        by_total = conditions.children > 0 or conditions.infants > 0
-        results.sort(key=lambda itinerary: _price_sort_key(itinerary.total_price_krw if by_total else itinerary.price_per_adult_krw))
+    # 받은 범위 밖에 더 있을 수 있는지(reached)와 limit 에 잘려 못 보여 주는지(cut)는 다른 사실이다
+    reached = len(event.fare_mappings) >= fetch_limit
+    cut = len(results) > limit
+    unknown_total = sort == '합계' and bool(results) and all(itinerary.total_price_krw is None for itinerary in results)
+    if sort == '합계':
+        # 합계를 모르는 항공권(대표 가격 없음, 승객 유형 운임 빠짐)은 뒤로. 같은 값이면 서버 순서를 지킨다. 받은 묶음(limit 의 3배, 많아야 150개)을
+        # 모두 출력 모델로 바꾼 뒤 세운다 (150개 5.9ms, 2026-10-23)
+        results.sort(key=lambda itinerary: price_sort_key(itinerary.total_price_krw))
     results = results[:limit]
     no_general = [itinerary for itinerary in results if itinerary.price_per_adult_krw is None]
     card_only = sum(1 for itinerary in no_general if itinerary.card_discount_price_per_adult_krw is not None)
     if card_only:
         notes.append(
             f'모든 결제수단으로 살 수 있는 운임이 없는 항공권 {card_only}개는 대표 가격이 null 입니다. '
-            'card_discount_* 의 결제수단으로만 살 수 있습니다'
+            'card_discount_* 의 결제수단으로만 살 수 있습니다. flight 로 볼 때도 --card 를 주세요 (주지 않으면 카드 운임을 받지 않아 찾지 못합니다)'
         )
     if len(no_general) > card_only:
         # 성인 운임이 빠졌거나 A01·카드 할인이 아닌 운임(장애인 할인 등)만 있다. 어떤 가격인지 모르므로 가격을 만들지 않는다
@@ -414,7 +463,16 @@ def search_flights(
             f'모든 결제수단 운임도 카드 할인 운임도 없는 항공권 {len(no_general) - card_only}개는 가격이 null 입니다. '
             '판매처별 운임은 flight 로 확인하세요'
         )
-    if more:
+    if unknown_total:
+        notes.append('합계를 아는 항공권이 없어 합계 순으로 세우지 못해 네이버 가격순입니다')
+    elif sort == '합계' and (unknown := sum(1 for itinerary in results if itinerary.total_price_krw is None)):
+        # 대표 가격이 없거나 승객 유형 운임이 빠진 항공권은 합계를 몰라 맨 뒤로 간다. 알리지 않으면 비싼 항공권으로 읽힌다
+        notes.append(f'합계를 모르는 항공권 {unknown}개(total_price_krw 가 null)는 합계 순 맨 뒤에 두었습니다')
+    if total_resort and reached and not unknown_total:
+        notes.append(
+            f'합계 순은 네이버 가격순 앞의 {fetch_limit}개 안에서 세웠습니다. 그 밖에 합계가 더 싼 항공권이 있을 수 있습니다 (--limit 최대 {MAX_LIMIT})'
+        )
+    elif reached or cut:
         notes.append(f'조건에 맞는 항공권이 더 있을 수 있습니다. 정렬 순서 앞의 {limit}개만 보여 줍니다 (--limit 최대 {MAX_LIMIT})')
     if not results:
         # 빈 목록만 오면 왜 없는지 몰라 헤맨다. 이유는 응답으로 가릴 수 없다: 2026-11-05 인천↔호놀룰루 2027-02 --airline OZ 는 비즈니스석이 세 번
@@ -455,10 +513,12 @@ def get_flight(
     *,
     offer_limit: int = DEFAULT_OFFER_LIMIT,
     url_limit: int | None = None,
+    card_benefit: bool = False,
 ) -> tuple[NaverItineraryDetail, list[str]]:
     """항공권 하나의 판매처별 가격과 예약 링크 (검색 캐시 조회 1회 + 판매처 1회. 캐시가 만료됐으면 검색 1회 더).
 
-    `url_limit` 을 주면 앞의 그만큼 운임에만 예약 링크를 붙인다 (`shown_offers`).
+    판매처 운임은 네이버가 주는 순서로 `offer_limit` 개를 내되 대표 가격 운임과 가장 싼 운임은 늘 넣는다 (`_shown_offers`). `url_limit` 을 주면 가장 싼(결제수단 조건 없는 운임 먼저) 그만큼
+    운임에만 예약 링크를 붙인다. `card_benefit` 이 꺼져 있으면(웹 상세 기본 화면 '성인/모든 결제수단') 모든 결제수단 운임만 나온다.
 
     Returns:
         tuple[NaverItineraryDetail, list[str]]: 항공권과 판매처 목록, 결과에 붙일 안내.
@@ -468,6 +528,8 @@ def get_flight(
         SearchIncompleteError: 검색이 시간 상한에 끊겨 그 항공권을 확인하지 못했을 때 (`UPSTREAM_ERROR`, `reason: SEARCH_INCOMPLETE`).
     """
     legs, conditions, itinerary_ids = parse_flight_id(value)
+    # 캐시 조회와 다시 검색이 같은 조건(카드혜택)으로 물어야 같은 검색 결과를 찾는다
+    conditions = conditions.model_copy(update={'card_benefit': card_benefit})
     journey_ids = itinerary_ids.split('-')
     notes: list[str] = []
     event = _cached_search(client, legs, conditions, journey_ids, version=CACHE_LATEST_VERSION)
@@ -489,7 +551,10 @@ def get_flight(
         raise fare_missing_error('naver', value, cut_short=cut is not None, reason='SEARCH_EXPIRED', alternative='skyscanner')
     mapping = next((mapping for mapping in event.fare_mappings if mapping.itinerary_ids == itinerary_ids), None)
     if mapping is None or not mapping.fares:
-        raise fare_missing_error('naver', value, cut_short=cut is not None, reason='NOT_IN_RESULTS', alternative='skyscanner')
+        raise fare_missing_error(
+            'naver', value, cut_short=cut is not None, reason='NOT_IN_RESULTS', alternative='skyscanner',
+            unavailable_hint=None if card_benefit else CARD_ONLY_MISSING_HINT,
+        )
     if cut is not None:
         # 끊긴 검색에서 찾은 항공권은 응답한 판매처의 운임만 담겨 있다. 판매처 목록과 대표 가격이 일부 판매처만으로 정해진다
         notes += incomplete_note(cut.is_completed, cut.completed_partner_count, cut.requested_partner_count, missing='더 싼 판매처 운임')
@@ -499,29 +564,39 @@ def get_flight(
     fields = _itinerary_fields(mapping, itineraries, status, legs=legs, conditions=conditions)
     if fields is None:
         raise FareUnavailableError('naver', value, reason='NO_ITINERARY')
-    offers, shown_fares, sellers, not_realtime, unbookable = _offers(
+    offers, offer_keys, shown_fares, sellers, ad_sellers, unbookable = _offers(
         client, mapping, status, legs=legs, conditions=conditions, journeys=[itineraries[i] for i in journey_ids]
     )
-    # 대표 가격도 offers 에 낸 운임으로 정한다. 실시간이 아니라 뺀 판매처나 판매처 조회에 넘기지 못한 운임이 가장 싸면, 검색 운임
-    # 전체로 정한 가격은 offers 의 어느 판매처에서도 살 수 없다
+    # 대표 가격은 offers 의 실시간 운임으로 정한다. 광고 운임(실시간이 아님)이나 판매처 조회에 넘기지 못한 운임이 가장 싸면, 검색 운임
+    # 전체로 정한 가격은 그 값에 살 수 있는지 모른다
     general, price_fields = _price_fields(shown_fares, status, conditions)
     if unbookable:
         notes.append(
             f'예약 링크나 승객 유형(소아·유아) 운임이 응답에 없는 판매처 운임 {unbookable}개는 판매처 조회에 넘기지 못해 뺐습니다'
             + (' (남은 운임이 없어 offers 가 비었습니다)' if not offers else '')
         )
-    if not_realtime:
+    if ad_sellers:
         notes.append(
-            f'실시간 가격을 주지 않는 판매처 {not_realtime}곳은 사이트처럼 뺐습니다. 대표 가격도 남은 판매처로 정해 '
-            'search flights 의 가격·seller_count 와 다를 수 있습니다'
+            f'판매처 {ad_sellers}곳의 운임은 웹이 광고 칸에 보여 주는 실시간이 아닌 가격이라 ad: true 로 표시했습니다 (그 값에 살 수 있는지 모릅니다). '
+            '대표 가격과 가장 싼 운임은 실시간 운임으로 정해 search flights 의 가격과 다를 수 있습니다'
         )
-    shown = shown_offers([[offer] for offer in offers], offer_limit, url_limit)
+    # 대표 운임 줄은 --limit 에 잘려도 넣는다. 소아·유아가 있으면 대표 운임(성인 1인 최저)과 합계 최저 운임이 다른 판매처일 수 있어, 합계 최저만
+    # 넣으면 대표 가격·cheapest_seller 의 운임이 offers 에 없다 (2026-11-29 리뷰: 성인 100,000·소아 200,000 판매처와 110,000·120,000 판매처)
+    general_row = next(
+        (i for i, key in enumerate(offer_keys) if general is not None and not offers[i].ad and key == (general.partner_code, general.fare_type)), None
+    )
+    shown = _shown_offers(offers, offer_limit, url_limit, general_row)
     if len(offers) > offer_limit:
         # 판매처 수와 운임 수를 함께 쓴다. 운임 수만 쓰면 seller_count 와 다른 수(판매처 23곳, 운임 133개)라 둘을 섞어 말하기 쉽다
-        notes.append(f'판매처 {len(sellers)}곳의 운임 {len(offers)}개 중 앞의 {offer_limit}개만 보여 줍니다 (--limit 최대 {MAX_OFFER_LIMIT})')
-    notes.extend(url_omitted_notes(shown, url_limit))
-    # seller_count 는 offers 에 낸 판매처 수다. 판매처마다 운임(A01·카드)이 여럿이라 offers 행 수와 다르다 (ZE605 판매처 19곳 운임 116개).
-    # search flights 는 실시간 여부를 몰라 운임 묶음의 판매처를 모두 세므로 실시간이 아닌 판매처만큼 크다 (TW241 24곳 중 실시간 23곳, 2026-10-11)
+        notes.append(
+            f'판매처 {len(sellers)}곳의 운임 {len(offers)}개 중 {offer_limit}개만 보여 줍니다 (네이버 순서, 대표 가격 운임과 가장 싼 운임은 늘 포함, --limit 최대 {MAX_OFFER_LIMIT})'
+        )
+    # 리뷰 오탐 (2026-11-28): core url_omitted_notes 의 '앞의 운임' 문구와 다른 것은 의도다. 이 소스는 offers 를 네이버 순서로 내고 링크는 가장 싼 운임(조건 없는 운임 먼저)부터 붙인다 (_shown_offers)
+    if url_limit and any(offer.url_omitted for offer in shown):
+        # 뺀 링크는 키가 없어 출력 규약대로 읽으면 '해당 없음' 이다. 알리지 않으면 나머지 판매처엔 예약 링크가 없다고 여기기 쉽다
+        notes.append(f'예약 링크(url)는 가장 싼 운임(결제수단 조건 없는 운임 먼저) {url_limit}개에만 붙였습니다. 다른 판매처는 맨 위 url(원 사이트)에서 고르거나 --offer-urls 를 늘려 다시 부르세요')
+    # seller_count 는 offers 에 낸 판매처 수다(광고 운임 판매처 포함, search flights 와 같은 셈). 판매처마다 운임(A01·카드)이 여럿이라 offers 행 수와
+    # 다르다 (ZE605 판매처 19곳 운임 116개)
     detail = NaverItineraryDetail.model_validate({
         **fields,
         **price_fields,
@@ -532,6 +607,35 @@ def get_flight(
     return detail, notes
 
 
+def _shown_offers(offers: list[NaverOffer], offer_limit: int, url_limit: int | None, general_row: int | None = None) -> list[NaverOffer]:
+    """네이버 순서의 앞 `offer_limit` 개를 고르되 대표 가격 운임과 가장 싼 운임은 늘 넣고, 예약 링크는 고른 운임 중 가장 싼 `url_limit` 개에만 남긴다.
+
+    웹은 판매처 목록을 받은 순서(항공사 공식 판매처가 맨 위)로 보여 주지만, 앞에서만 자르면 대표 가격 운임이나 가장 싼 운임이 빠질 수 있다.
+    대표 가격 운임은 `general_row` 번째 운임(대표 가격·`cheapest_seller` 를 정한 운임)이다. 가장 싼 운임은 광고 운임(`ad`)을 뺀 모든 결제수단 운임(조건 없음)
+    중 합계 최소(같으면 대표 가격 운임, 그다음 서버 순서 앞)이고, 그런 운임이 없으면 광고 운임을 뺀 전체 중 최소다. 소아·유아가 있으면 대표 가격 운임(성인
+    1인 최저)과 가장 싼 운임이 다를 수 있다. 앞 `offer_limit` 개에 없는 운임은 뒤에서부터 빼고 넣는다 (순서는 서버 순서를 지키고, 자리가 하나뿐이면
+    대표 가격 운임을 넣는다). 링크는 고른 운임 중 광고 운임을 맨 뒤, 결제수단 조건 운임을 그 앞에 두고 싼 순(같으면 서버 순서)으로 `url_limit` 개에만
+    남긴다. 링크 개수 0 이면 모두 빼고, None 이면 모두 남긴다.
+    """
+    indices = list(range(min(offer_limit, len(offers))))
+    live = [i for i, offer in enumerate(offers) if not offer.ad]
+    cheapest: int | None = None
+    for pool in ([i for i in live if offers[i].payment_condition is None], live):
+        priced = [i for i in pool if offers[i].total_price_krw is not None]
+        if priced:
+            cheapest = min(priced, key=lambda i: (offers[i].total_price_krw or 0, i != general_row, i))
+            break
+    pinned = list(dict.fromkeys(i for i in (general_row, cheapest) if i is not None))[:offer_limit]
+    if any(i not in indices for i in pinned):
+        rest = [i for i in indices if i not in pinned][:offer_limit - len(pinned)]
+        indices = sorted(rest + pinned)
+    picked = [offers[i] for i in indices]
+    if url_limit is None:
+        return picked
+    keep = set(sorted(range(len(picked)), key=lambda i: (bool(picked[i].ad), picked[i].payment_condition is not None, *price_sort_key(picked[i].total_price_krw), i))[:url_limit])
+    return [offer if i in keep else offer.model_copy(update={'url_omitted': True}) for i, offer in enumerate(picked)]
+
+
 def _offers(
     client: NaverClient,
     mapping: NaverFareMappingModel,
@@ -540,12 +644,13 @@ def _offers(
     legs: list[NaverLeg],
     conditions: NaverFlightConditions,
     journeys: list[NaverItineraryModel],
-) -> tuple[list[NaverOffer], list[NaverFareModel], dict[str, str | None], int, int]:
-    """판매처별 가격 (getOtaList). 사이트처럼 실시간 판매처(`active.realtime`)만 낸다.
+) -> tuple[list[NaverOffer], list[tuple[str, str]], list[NaverFareModel], dict[str, str | None], int, int]:
+    """판매처별 가격 (getOtaList). 실시간이 아닌 판매처(`active.realtime` false)는 웹처럼 함께 내되 `ad` 를 붙인다 (웹은 광고 칸에 보여 준다).
 
     Returns:
-        tuple[list[NaverOffer], list[NaverFareModel], dict[str, str | None], int, int]: 판매처 운임, 그 운임의 검색 운임(대표 가격을 정할 때 쓴다),
-            낸 판매처 코드 → 이름, 실시간이 아니라 뺀 판매처 수, 예약 URL·승객 합계가 없어 판매처 조회에 넘기지 못한 운임 수.
+        tuple[list[NaverOffer], list[tuple[str, str]], list[NaverFareModel], dict[str, str | None], int, int]: 판매처 운임, 그 운임마다
+            (판매처 코드, 운임 종류), 실시간 운임의 검색 운임(대표 가격을 정할 때 쓴다),
+            낸 판매처 코드 → 이름, 광고 운임을 낸 판매처 수, 예약 URL·승객 합계가 없어 판매처 조회에 넘기지 못한 운임 수.
             판매처는 이름이 아니라 코드로 센다.
 
     Raises:
@@ -553,6 +658,8 @@ def _offers(
     """
     # 운임·여정 날짜는 검색 응답 값이라 검증 실패는 입력 오류가 아니다
     with built_from_response('네이버 판매처 조회'):
+        # 리뷰 오탐 (2026-11-28): 할인가 합(_total_fare)을 보내는 것이 웹과 같다. 웹 상세 번들 `_app` 모듈 99101 의 `O`·`x` 가 승객 유형마다
+        # promotionTotalFare 가 참이면 그 값, 아니면 totalFare 에 인원을 곱해 더한다 (TW0247 상세 화면 캡처: 판매처 22곳의 fare 가 이 합과 같았다)
         ota_fares = [
             NaverOtaFareModel(
                 ota_id=fare.partner_code,
@@ -569,7 +676,7 @@ def _offers(
         # 모두 빠져 offers 가 비어도 에러로 바꾸지 않는다. 판매처가 0곳으로 온 것(no_sellers_error)과 달리 까닭(링크·승객 유형 운임 없음)을 notes 로 말할 수 있다
         unbookable = len(mapping.fares) - len(ota_fares)
         if not ota_fares:
-            return [], [], {}, 0, unbookable
+            return [], [], [], {}, 0, unbookable
         payload = NaverBookingOptionsRequestPayloadModel(
             search_params=NaverBookingSearchParamsModel(
                 itinerary=[
@@ -594,31 +701,35 @@ def _offers(
     if not options.ota_list:
         raise no_sellers_error(len(ota_fares), '판매처 조회')
     fare_by_key = {(fare.partner_code, fare.fare_type): fare for fare in mapping.fares}
-    offers = []
+    keyed: list[tuple[NaverOffer, tuple[str, str]]] = []
     shown_fares: list[NaverFareModel] = []
     sellers: dict[str, str | None] = {}
-    hidden: set[str] = set()
+    ad_sellers: set[str] = set()
     for ota in options.ota_list:
-        if ota.active is not None and ota.active.realtime is False:
-            hidden.add(ota.ota_id)
-            continue
+        ad = is_ad_ota(ota)
         sellers[ota.ota_id] = ota.exp_name
         fare = fare_by_key.get((ota.ota_id, ota.fare_type or ''))
-        if fare is not None:
+        if ad:
+            ad_sellers.add(ota.ota_id)
+        elif fare is not None:
             shown_fares.append(fare)
         # 결제수단 조건은 운임 종류 표의 category 로 가린다. category 가 빈 운임(장애인 운임 A07 등 대상이 정해진 운임)이 조건 없이 섞일 수 있다는
         # 지적이 있었지만 실측 판매처 운임은 모든 결제수단·카드·간편결제뿐이었다 (2026-11-01 ICN→NRT 왕복·ICN→KIX 편도 상세)
         info = status.fare_types_code_map.get(ota.fare_type or '')
-        offers.append(NaverOffer(
+        keyed.append((NaverOffer(
             seller=ota.exp_name,
             seller_type=seller_type_of(ota.ota_type),
             total_price_krw=ota.fare,
             price_per_adult_krw=_adult_fare(fare),
+            **_regular_fields(fare, conditions),
             fare_name=info.name if info else ota.fare_type,
             payment_condition=(info.category or None) if info else None,
             baggage_included=_baggage(fare),
+            ad=True if ad else None,
             url=ota.booking_url,
-        ))
-    # 대표 가격처럼 모든 결제수단 운임을 먼저 둔다. 카드 조건 운임은 대개 더 싸서 가격만으로 세우면 앞자리를 모두 차지한다
-    offers.sort(key=lambda offer: (offer.payment_condition is not None, offer.total_price_krw is None, offer.total_price_krw or 0))
-    return offers, shown_fares, sellers, len(hidden - sellers.keys()), unbookable
+        ), (ota.ota_id, ota.fare_type or '')))
+    # 웹처럼 광고 운임을 맨 위에, 그다음 모든 결제수단 운임을 둔다. 묶음 안은 판매처 조회가 준 순서 그대로다 (정렬이 안정적이다). 웹도 받은 순서를 그대로
+    # 보여 주고 항공사 공식 판매처를 가격과 상관없이 맨 위에 둔다 (2026-11-27 ICN↔NRT 왕복). 광고 운임은 응답에서 가격 순 자리(9번째)에 와도 웹은
+    # 판매사 목록 맨 위 광고 칸에 둔다 (2026-11-28 7C1109 '제주항공 공식 146,500원 제공')
+    keyed.sort(key=lambda pair: (not pair[0].ad, pair[0].payment_condition is not None))
+    return [offer for offer, _ in keyed], [key for _, key in keyed], shown_fares, sellers, len(ad_sellers), unbookable

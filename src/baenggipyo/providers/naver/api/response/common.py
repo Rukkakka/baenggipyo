@@ -35,7 +35,7 @@ class NaverGraphQLResponseModel(ResponseModel):
 class NaverOtaActiveModel(ResponseModel):
     realtime: Annotated[
         bool | None,
-        Field(description='실시간 예약 판매처로 보여 주는지 (사이트는 true 인 것만 판매처 목록에 보인다)')
+        Field(description='실시간 가격인지. false 인 판매처(항공사 공식 등)는 웹이 판매사 목록의 광고 칸에 가격과 함께 보여 준다 (응답에 ad: true 도 온다, 2026-11-28 7C1109)')
     ] = None
 
 

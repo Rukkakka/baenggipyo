@@ -11,7 +11,6 @@ from baenggipyo.cli.options import (
     AirportLimitOption,
     AirportQueryArgument,
     BriefOption,
-    CabinOption,
     ChildrenOption,
     DepartOption,
     DepartTimeOption,
@@ -25,7 +24,6 @@ from baenggipyo.cli.options import (
     PrettyOption,
     ReturnOption,
     ReturnTimeOption,
-    SortOption,
     TripDaysOption,
 )
 from baenggipyo.cli.output import (
@@ -76,6 +74,33 @@ from typing import Annotated
 
 SOURCE: str = 'naver'
 
+NaverSortOption = Annotated[
+    str | None,
+    typer.Option(
+        '--sort',
+        help='정렬: 가격(price), 출발시각(departure), 소요시간(duration), 합계(total, 소아·유아까지 모든 승객 합계 순). '
+        '기본은 국제선 가격(네이버 웹의 카드혜택 끔 가격순. 웹 기본은 카드혜택 켬이라 --card 를 주면 그 순서), 국내선은 웹 기본과 같이 가는 편 출발시각 빠른 순, 오는 편 늦은 순 (--sort 출발시각 을 주면 두 방향 모두 빠른 순)',
+        show_default=False,
+    ),
+]
+NaverCabinOption = Annotated[
+    str | None,
+    typer.Option(
+        '--cabin',
+        help='좌석 등급: 일반석(economy), 프리미엄일반석(premium_economy), 비즈니스석(business), 일등석(first). '
+        '기본은 네이버 웹 기본과 같다: 국제선 일반석, 국내선 전체 (특가석부터 비즈니스석까지 모두)',
+        show_default=False,
+    ),
+]
+CardOption = Annotated[
+    bool,
+    typer.Option(
+        '--card',
+        help='카드·간편결제 할인 운임도 받는다 (네이버 웹의 카드혜택 켬. 웹 기본은 켬이고 baenggipyo 기본은 끔). 주면 가격순이 카드 할인가 기준이 되고 card_discount_* 와 결제수단 조건 판매처 운임이 나온다. '
+        '국제선만, 국내선은 늘 카드 할인을 따로 낸다',
+    ),
+]
+
 
 app = typer.Typer(
     help='네이버 항공권 (flight.naver.com) 국제선·국내선 조회. 금액은 원, 시각은 각 공항 현지 시각.',
@@ -103,21 +128,23 @@ def _conditions(
     adults: int,
     children: int,
     infants: int,
-    cabin: str,
+    cabin: str | None,
     direct: bool,
     airline: list[str] | None,
     hours: tuple[tuple[int, int] | None, tuple[int, int] | None] = (None, None),
+    card: bool = False,
 ) -> NaverFlightConditions:
     validate_passengers(adults, children, infants)
     return NaverFlightConditions(
         adults=adults,
         children=children,
         infants=infants,
-        cabin=one_of(cabin, CABIN_CLASSES, '--cabin', CABIN_ALIASES),
+        cabin=one_of(cabin, CABIN_CLASSES, '--cabin', CABIN_ALIASES) if cabin is not None else '일반석',
         direct=direct,
         airlines=parse_airlines(airline),
         depart_hours=hours[0],
         return_hours=hours[1],
+        card_benefit=card,
     )
 
 
@@ -131,12 +158,13 @@ def search_flights_command(
     adults: AdultsOption = 1,
     children: ChildrenOption = 0,
     infants: InfantsOption = 0,
-    cabin: CabinOption = '일반석',
+    cabin: NaverCabinOption = None,
     direct: DirectOption = False,
     airline: AirlineOption = None,
     depart_time: DepartTimeOption = None,
     return_time: ReturnTimeOption = None,
-    sort: SortOption = '가격',
+    sort: NaverSortOption = None,
+    card: CardOption = False,
     limit: Annotated[
         int,
         typer.Option('--limit', min=1, max=MAX_LIMIT, help='돌려줄 항공권 수')
@@ -146,23 +174,25 @@ def search_flights_command(
 ) -> None:
     """편도·왕복·다구간 항공권 (요청: 공항 해석 입력마다 1회 + 판매처 이름 1회 + 검색 1~2회, 국제선 10~20초·국내선 수 초).
 
-    대표 가격(price_per_adult_krw, total_price_krw)은 어떤 결제수단으로도 받을 수 있는 운임의 최저가다. 특정 카드로만 받는 더
-    싼 가격은 card_discount_* 로 따로 준다. 국내선 왕복(김포↔제주 등)은 결과 모양이 다르다: itineraries 대신 가는 편·오는 편
+    대표 가격(price_per_adult_krw, total_price_krw)은 어떤 결제수단으로도 받을 수 있는 운임의 최저가다. 이벤트 할인이 있으면 할인
+    뒤 가격이고 할인 전 정가는 regular_* (--full) 로 준다. 특정 카드로만 받는 더 싼 가격은 --card 를 줄 때만 card_discount_* 로 따로
+    준다. 국내선 왕복(김포↔제주 등)은 결과 모양이 다르다: itineraries 대신 가는 편·오는 편
     목록(legs[])에서 하나씩 고른다. 국내선 다구간과 국내·국제가 섞인 노선은 찾지 않는다.
 
     예: baenggipyo naver search flights ICN NRT --depart 2026-11-15 --return 2026-11-20
     """
     raw_legs = parse_legs(origin, destination, depart, return_, leg)
     hours = parse_leg_hours(raw_legs, depart_time, return_time)
-    sort_by = one_of(sort, FLIGHT_SORTS, '--sort', SORT_ALIASES)
+    sort_by = one_of(sort, FLIGHT_SORTS, '--sort', SORT_ALIASES) if sort is not None else None
     with handle_errors(SOURCE), NaverClient() as client:
-        conditions = _conditions(adults, children, infants, cabin, direct, airline, hours)
+        conditions = _conditions(adults, children, infants, cabin, direct, airline, hours, card)
         legs = resolve_legs(client, raw_legs)
         if route_kind(legs) == 'domestic':
-            domestic = search_domestic_flights(client, legs, conditions=conditions, sort=sort_by, limit=limit)
+            # 웹 국내선 기본은 좌석 전체·출발시각순이다 (국제선은 일반석·가격순). 고르지 않은 값은 소스 웹 기본을 따른다
+            domestic = search_domestic_flights(client, legs, conditions=conditions, sort=sort_by or '가격', limit=limit)
             emit(domestic, pretty, notes=domestic.notes, brief=brief)
             return
-        result = search_flights(client, legs, conditions=conditions, sort=sort_by, limit=limit)
+        result = search_flights(client, legs, conditions=conditions, sort=sort_by or '가격', limit=limit)
         emit(result, pretty, notes=result.notes, brief=brief)
 
 
@@ -174,9 +204,10 @@ def flight_command(
     ],
     limit: Annotated[
         int,
-        typer.Option('--limit', min=1, max=MAX_OFFER_LIMIT, help='판매처 운임 수 (모든 결제수단 운임이 먼저 온다)')
+        typer.Option('--limit', min=1, max=MAX_OFFER_LIMIT, help='판매처 운임 수 (국제선은 네이버 순서: 광고 운임, 모든 결제수단 운임, 결제수단 조건 운임 차례. 국내선은 싼 순이고 광고 운임은 뒤. 대표 가격 운임과 가장 싼 운임은 늘 포함)')
     ] = DEFAULT_OFFER_LIMIT,
     offer_urls: OfferUrlsOption = DEFAULT_OFFER_URLS,
+    card: CardOption = False,
     pretty: PrettyOption = None,
 ) -> None:
     """항공권의 판매처별 가격과 예약 링크 (요청 2~4회, 검색 뒤 15분이 지났으면 같은 조건으로 다시 검색한다).
@@ -197,7 +228,7 @@ def flight_command(
             booking, booking_notes = get_domestic_flights(client, flight_ids, offer_limit=limit, url_limit=offer_urls)
             emit(booking, pretty, notes=booking_notes)
             return
-        detail, notes = get_flight(client, flight_ids[0], offer_limit=limit, url_limit=offer_urls)
+        detail, notes = get_flight(client, flight_ids[0], offer_limit=limit, url_limit=offer_urls, card_benefit=card)
         emit(detail, pretty, notes=notes)
 
 

@@ -34,7 +34,10 @@ from baenggipyo.providers.naver.api.request.common import (
     NaverSeatClass,
     NaverTripCode,
 )
-from baenggipyo.providers.naver.api.response.common import NaverGraphQLResponseModel
+from baenggipyo.providers.naver.api.response.common import (
+    NaverGraphQLResponseModel,
+    NaverOtaModel,
+)
 
 from typing import (
     Annotated,
@@ -137,9 +140,14 @@ def results_url(
     infants: int,
     cabin: CabinClass,
     direct: bool,
-    selected: str | None = None,
+    selected: list[str] | None = None,
 ) -> str:
-    """사이트 검색 결과 페이지 URL. `selected` 를 주면 그 항공권이 골라진 채로 열린다 (2026-10-11 실측)."""
+    """사이트 URL. `selected`(구간별 여정 ID)를 주면 그 항공권의 상세 화면, 안 주면 검색 결과 페이지다.
+
+    상세 링크는 사이트가 쓰는 꼴로 `/flights/international/detail/<구간>?selectedFlight=1:<여정 ID>:A01:HK:N,2:<여정 ID>:A01:HK:N` 이다
+    (구간마다 순번 1부터). 사이트의 마지막 칸은 인기 항공권 목록에서 열면 P 이고 아니면 N 이라 늘 N 을 쓴다 (2026-11-27 왕복 실제로
+    열어 상세가 열렸다. 옛 `selectedFlight=<여정 ID>` 만 붙인 결과 페이지 링크는 상세가 열리지 않았다).
+    """
     routes = '/'.join(
         f'{leg.origin.code}:{leg.origin.type}-{leg.destination.code}:{leg.destination.type}-{leg.compact_date}'
         for leg in legs
@@ -152,8 +160,9 @@ def results_url(
     if direct:
         query['isDirect'] = 'true'
     if selected:
-        query['selectedFlight'] = selected
-    return f'{SITE_URL}/flights/international/{routes}?{urlencode(query)}'
+        query['selectedFlight'] = ','.join(f'{index}:{journey_id}:A01:HK:N' for index, journey_id in enumerate(selected, 1))
+    path = 'detail/' if selected else ''
+    return f'{SITE_URL}/flights/international/{path}{routes}?{urlencode(query)}'
 
 
 def hour_slots(hours: tuple[int, int] | None) -> list[str]:
@@ -200,15 +209,17 @@ def no_sellers_error(fare_count: int, what: str) -> BaenggipyoError:
     )
 
 
-NaverFlightSort = Literal['가격', '출발시각', '소요시간']
+NaverFlightSort = Literal['가격', '출발시각', '소요시간', '합계']
 
-# 서버 정렬 키. 셋 다 서버가 적용한다 (2026-10-11 실측 ICN→NRT: departureTime 은 출발 시각순, departureDurationSecond 는 소요
-# 시간순이고 같으면 가격순). 그래서 출발시각·소요시간은 받은 순서를 그대로 쓴다. 가격순만 서버 기준(카드 할인 포함 최저가)이
-# 대표 가격(A01)과 달라 국제선 search_flights 가 더 받아 대표 가격 순으로 다시 세운다 (PRICE_SORT_FETCH_FACTOR)
+# 서버 정렬 키. 모두 서버가 적용한다 (2026-10-11 실측 ICN→NRT: departureTime 은 출발 시각순, departureDurationSecond 는 소요
+# 시간순이고 같으면 가격순). 그래서 받은 순서를 그대로 쓴다. 가격순(adultMinFare)도 검색에 hasCardBenefit false 를 보내면 서버가
+# 모든 결제수단 운임의 할인 반영 성인 1인 운임 순으로 세워 웹과 같다 (2026-11-27 ICN↔NRT 40건). '합계' 는 서버 가격순으로
+# 받아(PRICE_SORT_FETCH_FACTOR 배) 소아·유아까지 모든 승객 합계로 국제선 search_flights 가 다시 세운다
 SORT_BY_LABEL: dict[NaverFlightSort, dict[str, int]] = {
     '가격': {'adultMinFare': 1},
     '출발시각': {'departureTime': 1},
     '소요시간': {'departureDurationSecond': 1},
+    '합계': {'adultMinFare': 1},
 }
 FLIGHT_SORTS: tuple[NaverFlightSort, ...] = tuple(SORT_BY_LABEL)
 
@@ -220,8 +231,9 @@ CACHE_LATEST_VERSION: None = None
 DEFAULT_LIMIT: int = 10
 # limit 은 운임 묶음 수만 줄이고 여정 목록은 늘 전부 온다. 50 이면 편도 응답이 수 MB 안쪽이다
 MAX_LIMIT: int = 50
-# 국제선 가격순은 서버에서 --limit 의 이만큼 배를 받아 대표 가격 순으로 다시 세운 뒤 자른다. 서버 가격순은 카드 할인을 포함한
-# 최저가라 카드 할인이 없는 싼 항공권이 뒤로 밀린다 (2026-10-21 ICN↔TYO 왕복 20건: 대표 가격 2~4위가 11·13·14번째라 기본 10건에서 빠졌다)
+# 국제선 합계 순은 서버 가격순(성인 1인 운임)으로 --limit 의 이만큼 배를 받아 합계로 다시 세운 뒤 자른다. 소아·유아가 있으면 성인 1인
+# 운임 순과 합계 순이 갈려 서버 순서의 앞 limit 개에 합계 최저가가 없을 수 있다 (2026-11-05 인천↔다낭 2/5~2/9 성인 2·소아 1·유아 1:
+# 성인 요금 1위 합계 2,817,200원, 합계 최저 2,712,200원은 10위)
 PRICE_SORT_FETCH_FACTOR: int = 3
 # 판매처 링크(tivan.naver.com)가 하나에 2~3KB 라 다 내보내면 출력이 너무 길다 (왕복 한 건 64곳, 2026-10-11 실측)
 DEFAULT_OFFER_LIMIT: int = 10
@@ -240,6 +252,20 @@ PARTNER_NAMES_TTL_SECONDS: float = 86400.0
 class NaverFlightConditions(FlightConditions):
     """네이버 검색 조건. 직항·항공사는 서버 필터로 보낸다."""
 
+    card_benefit: Annotated[
+        bool,
+        Field(description='카드·간편결제 할인 운임도 받는지 (웹의 카드혜택 켬). 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = False
+    all_cabins: Annotated[
+        bool,
+        Field(description='국내선에서 좌석 등급을 거르지 않는지 (웹 기본 전체). true 면 cabin 은 쓰지 않는다. 국제선은 늘 false')
+    ] = False
+
+
+def price_sort_key(price: int | None) -> tuple[bool, int]:
+    """가격 정렬 키. 가격을 모르면(null) 뒤로."""
+    return price is None, price or 0
+
 
 class NaverItinerary(Itinerary):
     """네이버 항공권 한 건. 카드·간편결제 할인 최저가를 대표 가격과 따로 준다."""
@@ -256,12 +282,26 @@ class NaverItinerary(Itinerary):
         str | None,
         Field(description='할인 분류 (예: 신용카드(즉시할인), 신용카드(실적충족/청구할인), 간편결제)')
     ] = None
+    regular_price_per_adult_krw: Annotated[
+        int | None,
+        Field(description='이벤트 할인 전 성인 1인 운임. 웹이 취소선으로 보여 주는 정가. 할인이 없으면 키가 없고, 할인을 썼지만 정가를 모르면 null')
+    ] = None
+    regular_total_price_krw: Annotated[
+        int | None,
+        Field(description='이벤트 할인 전 모든 승객 합계. 할인이 없으면 키가 없고, 승객 유형 운임이 빠져 합계를 모르면 null')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
         fields = super().not_applicable_fields()
         if self.card_discount_price_per_adult_krw is None:
             fields = fields | {'card_discount_price_per_adult_krw', 'card_discount_name', 'card_discount_category'}
+        if 'regular_price_per_adult_krw' not in self.model_fields_set:
+            fields = fields | {'regular_price_per_adult_krw', 'regular_total_price_krw'}
         return fields
+
+    def brief_omitted_fields(self) -> frozenset[str]:
+        # 정가는 할인 전 값이라 항공권을 고르는 데 필요하지 않다 (--full 에서 준다)
+        return super().brief_omitted_fields() | {'regular_price_per_adult_krw', 'regular_total_price_krw'}
 
 
 class NaverOffer(Offer):
@@ -271,10 +311,31 @@ class NaverOffer(Offer):
         str | None,
         Field(description='결제수단 조건 분류 (예: 신용카드(즉시할인)). 모든 결제수단 운임이면 키가 없다')
     ] = None
+    ad: Annotated[
+        bool | None,
+        Field(description='웹이 광고 칸에 보여 주는 실시간 가격이 아닌 운임이면 true (그 값에 살 수 있는지 모른다). 대표 가격·가장 싼 운임에서 뺀다. 아니면 키가 없다')
+    ] = None
+    regular_price_per_adult_krw: Annotated[
+        int | None,
+        Field(description='이벤트 할인 전 성인 1인 운임. 웹이 취소선으로 보여 주는 정가. 할인이 없으면 키가 없고, 할인을 썼지만 정가를 모르면 null')
+    ] = None
+    regular_total_price_krw: Annotated[
+        int | None,
+        Field(description='이벤트 할인 전 모든 승객 합계. 할인이 없으면 키가 없고, 승객 유형 운임이 빠져 합계를 모르면 null')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
         fields = super().not_applicable_fields()
-        return fields | {'payment_condition'} if self.payment_condition is None else fields
+        if self.payment_condition is None:
+            fields = fields | {'payment_condition'}
+        if not self.ad:
+            fields = fields | {'ad'}
+        if 'regular_price_per_adult_krw' not in self.model_fields_set:
+            fields = fields | {'regular_price_per_adult_krw', 'regular_total_price_krw'}
+        return fields
+
+    def brief_omitted_fields(self) -> frozenset[str]:
+        return super().brief_omitted_fields() | {'regular_price_per_adult_krw', 'regular_total_price_krw'}
 
 
 class NaverFlightSearchResult(BaseModel, Generic[ItineraryT]):
@@ -323,6 +384,11 @@ def incomplete_note(completed: bool | None, done: int | None, total: int | None,
         return []
     progress = f'판매처 {done}/{total}곳이 응답한 뒤 ' if done is not None and total is not None else ''
     return [f'{progress}시간 상한에 닿아, 받은 데까지만 보여 줍니다. {missing}이 빠졌을 수 있습니다']
+
+
+def is_ad_ota(ota: NaverOtaModel) -> bool:
+    # 실시간 가격이 아닌 판매처. 웹은 판매사 목록 맨 위 광고 칸에 보여 준다 (국제선·국내선 같은 규칙)
+    return ota.active is not None and ota.active.realtime is False
 
 
 def seller_type_of(ota_type: str | None) -> SellerType | None:

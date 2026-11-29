@@ -176,6 +176,10 @@ class NaverPassengerFareModel(ResponseModel):
         int | None,
         Field(description='1인 총액 (세금·유류할증료 포함, 원)', alias='totalFare')
     ] = None
+    promotion_total_fare: Annotated[
+        int | None,
+        Field(description='이벤트 할인 뒤 1인 운임 (원). 할인이 없으면 0 이나 키 없음. 0 보다 크면 웹이 이 값을 보여 주고 totalFare 는 취소선 정가다', alias='promotionTotalFare')
+    ] = None
 
 
 class NaverFareModel(ResponseModel):
