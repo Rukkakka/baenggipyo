@@ -106,7 +106,7 @@ def explore(
         if round_trip:
             legs.append(SkyscannerSearchLegModel(leg_origin=everywhere, leg_destination=origin_place, dates=_dates(month)))
         payload = SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel(legs=legs, target_geo_level='city')
-    response, completed, stopped = run_search(client, payload)
+    response, completed, stopped, _ = run_search(client, payload)
     found = response.everywhere_destination
     # 어디든지 결과의 상태는 결과 안의 context 다 (바로 complete 로 온다, 2026-10-11 실측). 그것이 없을 때만 검색 전체 상태(run_search)로 판정한다
     found_status = found.context.status if found and found.context else None

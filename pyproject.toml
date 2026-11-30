@@ -146,3 +146,10 @@ warn_redundant_casts = true
 
 [tool.pydantic-mypy]
 init_forbid_extra = true
+
+# 타입 검사는 mypy 만 한다. pyright(Claude Code 의 pyright-lsp 플러그인, VS Code 의 Pylance)는 정의·참조 찾기에만 쓰고
+# 타입 진단은 끈다. mypy 와 추론이 달라 오탐만 낸다 (2026-11-29 확인: mypy 0건, pyright 33건. `**dict` 로 풀어 넘긴 인자를
+# object 로 보기, Typer 문자열 옵션을 정렬 Literal 에 넣기, property 를 cached_property 로 다시 정의하기, self.__dict__ 를
+# MappingProxyType 으로 보기)
+[tool.pyright]
+typeCheckingMode = 'off'

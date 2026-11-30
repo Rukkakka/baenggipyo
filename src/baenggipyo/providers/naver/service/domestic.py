@@ -881,7 +881,7 @@ def get_domestic_flights(
     ]
     # 따로 예약하는 조합은 두 줄을 모두 예약해야 하는 운임 하나다. --limit 이 줄을 가르지 않게 묶어 세고, 실시간이 아닌 줄이 섞인 조합은
     # 내지 않는다 (합계를 실시간 가격으로 말할 수 없다) (남은 줄만으로는 다른 편을 어디서 사는지 모른다). 조합은 두 편 최저가의 합이라 대개 가장 싸고 대표 가격(total_price_krw)과
-    # 같으므로, 뒤에 따로 두지 않고 조합 합계로 함께 세운다 (뒤에 두면 --limit 에 잘려 대표 가격의 운임이 offers 에 없다. skyscanner `_offers` 와 같다)
+    # 같으므로, 뒤에 따로 두지 않고 조합 합계로 함께 세운다 (뒤에 두면 --limit 에 잘려 대표 가격의 운임이 offers 에 없다. 스카이스캐너 `flight` 는 다시 세우지 않고 서버 순서를 따른다)
     if combined and len(combined) == len(combined_fares):
         combined_total = None if any(offer.total_price_krw is None for offer in combined) else sum(offer.total_price_krw or 0 for offer in combined)
         groups.append((False, combined_total, sum(fare_per_person(best)[0] for best in combined_bests), True, combined))

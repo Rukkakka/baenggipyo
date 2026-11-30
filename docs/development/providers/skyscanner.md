@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | `search airports` | `GET /g/autosuggest-search/api/v1/search-flight/KR/ko-KR/{검색어}` 1회 | `airport` |
 | `search flights` (편도·왕복·다구간) | 공항 해석(입력마다 자동완성 1회) → `POST /g/radar/api/v2/web-unified-search/` → 완료까지 `GET …/{sessionId}` 폴링 | `airport` → `flight` |
-| `flight` | 같은 조건으로 다시 검색(POST + 폴링)해 그 항공권의 `pricingOptions` 를 쓴다 (따로 부르는 상세 API 없음) | `flight` |
+| `flight` | 같은 조건으로 다시 검색(POST + 폴링)해 항공권·여정·셀프 환승을 정한 뒤, 그 검색 세션으로 `POST /g/sonar/v3/itinerary/details` 1회 → 완료까지 `POST …/details/poll` 폴링으로 판매처 운임과 대표 가격을 받는다 ([판매처 가격](#판매처-가격-sonar-상세)). 한 번에 radar 2~5 + sonar 1~6회 | `flight` |
 | `calendar` | 공항 해석 2회 → `POST /g/search-intent/v1/pricecalendar` 1회 (편도 날짜별) | `airport` → `calendar` |
 | `explore` | 공항 해석 1회 → 검색 API 에 목적지 `everywhere`, `targetGeoLevel: city` 로 1회 (결과가 바로 완료) | `airport` → `explore` |
 
@@ -31,7 +31,7 @@
   `__Secure-session_id` 를 준다 (ICN→BKK 12/4 검색, 2026-11-01. 자동완성 응답에는 쿠키가 없었다). 요청은 이 쿠키를 가진 브라우저가 보낸다.
 - 차단 응답은 `403 {"reason": "blocked", "redirect_to": "/sttc/px/captcha-v2/index.html?url=…&uuid=…"}` 다. 몇 시간씩 이어지기도 하고, 거듭 막힐수록
   길어지는 것으로 보인다.
-- `SkyscannerClient` 의 응답 훅(`_check_blocked`)이 403 본문의 `"blocked"`·`captcha` 로 알아보고 요청 제한 쿨다운(30분, 거듭되면 두 배씩 최대 4시간)을
+- `SkyscannerClient` 의 응답 훅(`_check_blocked`)이 403 본문의 `"blocked"`·`captcha` 로 알아보고 요청 제한 쿨다운(15분, 거듭 막혀도 늘지 않는다)을
   건 뒤 `RateLimitedError(reason='blocked')` 를 낸다. 쿨다운 동안은 다른 프로세스도 요청을 보내지 않는다. 에러 코드는 `RATE_LIMITED` 다
   ([에러 코드](../output-contract.md#에러)). hint 는 `그동안 다른 소스를 쓰세요` 다. 차단 중에 확인할 때는 쿨다운이 끝난 뒤 가벼운 요청 1회만 보낸다.
 - IP 만이 아니라 클라이언트(검사 스크립트 실행·`_px*` 쿠키·TLS 지문)를 보고 막는다 (같은 컴퓨터의 브라우저로는 열리는데 요청 프로그램만 막히기도 한다). 그래서
@@ -107,12 +107,29 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
     `/transport_deeplink/4.0/KR/ko-KR/KRW/…`), `items[].bookingProposition`(`PBOOK`). 실측 항공권 184개 중 89개가 판매처 5곳 이상.
     `updateStatus` 는 판매 가능 판정에 쓰지 않는다. ICN→BKK 12/4 편도 운임 1,728개가 모두 `current` 였다 (2026-11-01).
 - 판매처 이름은 `itineraries.agents[]`(`id`, `name`, `isCarrier` = 항공사 직판 여부, `rating`)에 있다 (실측 49곳).
-- **판매처별 가격이 검색 결과에 이미 들어 있어 `flight` 는 따로 부를 API 가 없다.** 대신 세션이 없으면 결과를 다시 볼 수 없다.
-  `sessionId` 를 나중에 다시 GET 했을 때 언제까지 결과를 주는지는 구현할 때 확인한다.
+- 검색 결과의 `pricingOptions[]` 는 `search flights` 의 대표 가격·`seller_count` 에 쓴다. `flight` 의 판매처 운임은 이것이 아니라 [sonar 상세](#판매처-가격-sonar-상세)에서 받는다 (같은 때 봐도 값이 다르다).
 - 딥링크(`/transport_deeplink/4.0/KR/ko-KR/KRW/{판매처}/{승객}/{여정}/`)의 쿼리에 `fps_session_id`·`request_id`·`q_ids`·`pqid`·`client_id`·
   `q_datetime_utc`·`ticket_price` 등이 들어 있다 (2026-10-11). 모두 그 검색·견적을 가리키는 값이고 로그인·쿠키 값은 없다. 판매처로 넘어가는 원 사이트
-  링크라 `offers[].url` 로 그대로 낸다 ([내보내지 않는 정보](../output-contract.md#내보내지-않는-정보)의 `url` 예외). 이 값을 빼도 열리는지, 세션이 지난
+  링크라 그대로 낸다 ([내보내지 않는 정보](../output-contract.md#내보내지-않는-정보)의 `url` 예외. `flight` 의 `offers[].url` 은 sonar 가 준 링크다). 이 값을 빼도 열리는지, 세션이 지난
   뒤에도 열리는지는 아직 확인하지 않았다. 사이트 HTML 을 직접 받으면 봇 차단 위험이 커서 브라우저로만 확인한다.
+
+### 판매처 가격 (sonar 상세)
+
+`flight` 의 판매처 운임(`offers`)과 대표 가격(`total_price_krw`·`price_per_adult_krw`·`cheapest_seller`·`seller_count`)은 웹 상세(예약) 패널이 쓰는 sonar 에서 받는다. radar 검색 결과의 판매처 운임은 같은 때 봐도 웹 상세 화면과 가격·판매처가 달랐다 (2026-11-29 실측: 인천↔나리타 왕복 ZG44/ZG45 트립닷컴 radar 325,600원 / sonar 316,700원, TW245/ZE610 판매처 radar 10곳 / sonar 9곳, 조합 운임의 이스타 구간 radar 337,500원 / sonar 302,500원).
+
+- **흐름**: radar 검색을 다시 돌려(검색 1 + 폴링) 항공권이 있는지와 여정(`journeys`)·`self_transfer`·`url` 을 정하고, 그 검색 세션(radar 다시 검색에서 받은 마지막 세션 ID. 마지막 폴링 응답이 새 값을 주면 그 값, 빠뜨리면 앞에서 받은 값. `searchSessionId`)으로 `POST /g/sonar/v3/itinerary/details` 1회 + 완료(`pollingCompleted`)까지 `POST /g/sonar/v3/itinerary/details/poll` 폴링을 부른다 (`_run_sonar`). 웹도 검색 결과에서 항공권을 누르면 이렇게 한다. radar 를 빼지 않은 까닭은 셀프 환승 경고(`self_transfer`)를 radar `isSelfTransfer` 로 정확히 내려는 것이다 (사용자 결정 2026-11-29. sonar 에서는 셀프 환승 표시가 어디 오는지 확인하지 못했다).
+- **radar 를 끝까지 묻는 까닭**: 2026-11-29 실측 1건에서 그 항공권은 첫 radar 응답에 이미 있었고 여정·셀프 환승 값이 완료 응답과 같았다 (멈췄으면 2회를 아꼈다). 하지만 끝나지 않은 검색 세션으로 sonar 를 물어도 되는지는 시험하지 않아 radar 는 지금처럼 완료까지 묻는다 (미확인).
+- **요청 수**: 한 번에 radar 다시 검색 2~5회(POST 1 + 폴링, 자동완성 없음) + sonar 1~6회(상세 1 + 폴링 많아야 5, 첫 응답이 바로 완료면 1회)로 보통 3~11회다 (큰 검색을 다시 돌면 radar 가 더 든다. 실측: 2026-11-29 ICN→NRT 편도 8회(radar 3 + sonar 5), 앞서 왕복 1건 7회, 28초). `search flights` 보다 요청이 더 든다. sonar 폴링 하나가 요청 시간 상한(20초)을 넘으면 공용 재시도(시간 초과 포함 모두 3번)로 요청이 더 들고 40초를 넘길 수 있다. 출력은 맞다: 40초 상한은 요청을 보내기 전에만 본다(radar 폴링과 같다)이고, 재시도가 다 실패하면 받은 운임을 그대로 내며 '판매처 가격 갱신 요청이 실패해 멈춰…' 를 알린다 (리뷰 오탐 2026-11-29, 코드 자리 `flight.py` 에 주석이 있다).
+- **폴링**: radar 검색 폴링과 같은 늘어나는 간격(`POLL_WAITS` 2·3·5·8·12초, `poll_wait_seconds`)이다. 고정 2초면 서버가 바로 답할 때 40초에 11회를 썼다. 첫 응답 뒤 40초(`SONAR_POLL_SECONDS`)가 상한이다. 서버가 폴링 응답을 붙잡고 있다 주는 일이 있어 폴링 한 번이 8~17초 걸렸고, 조합 운임 왕복은 폴링 2번·25초에 끝났다 (2026-11-29). 상한에 멈추면 받은 데까지 내고 `notes` 로 알린다.
+- **헤더**: 웹 실측대로 `Grpc-Metadata-x-Skyscanner-ChannelId: banana`, `Grpc-Metadata-x-Skyscanner-ViewId`, `Grpc-Metadata-x-Skyscanner-DeviceDetection-IsMobile: false`, `…IsTablet: false` 를 붙인다 (`sonar_header`). radar 의 `X-Skyscanner-*` 헤더는 붙이지 않고 시장·통화·로캘은 본문 `userPreferences` 로 보낸다. 로그인 없이 호출된다. 검색 세션 ID 없이 보내도 200 에 판매처가 왔지만 웹처럼 보낸다. 세션 ID·`bookingSessionId`·`token` 은 출력하지 않는다.
+- **금액**: `UNIT_CENTI` 문자열이라 100 으로 나눠 올림한 원 정수다 (2026-11-29 웹 번들 대조: sonar 금액을 store 에 넣는 Bootstrap 청크 모듈 23924 `up(price, false)` 는 `Number(amount)/100` 로 나누기만 하고, 상세 패널(DetailsPanel·DetailsPanel-Acorn)이 판매처 행 가격을 224 청크 모듈 71926 `$a` → `vv`(4695 청크 formatCurrency, `Math.ceil`)로 그린다. 결과 카드와 같은 함수다). 여러 승객이면 모든 승객 합계다 (성인 2명 실측 828,600원, `price_per_adult_krw` 는 성인 1명일 때만).
+- **가격 없음으로 빼는 운임**: (`notes` 는 "가격을 읽을 수 없거나 가격 없음으로 온 판매처 운임 N개는 뺐습니다" 로 아래를 함께 센다) 둘로 나눈다. **가격 없음**: `unpricedType` 이 가격 없음 값(금액이 어떻든 이것이 먼저다), 예약 단위(`pricingItems`)가 없는 운임, 가격·금액이 없는 운임, 0 이하 금액(웹 상세 패널도 금액이 0·없음이면 항공사 운임은 거르고(DetailsPanel-Acorn `On`) 여행사 운임은 가격 칸을 비운다(224 청크 `$a`), 2026-11-29). **읽을 수 없음**: 가격(`price`·`amount`)이 있는데 통화가 KRW 가 아니거나, 단위가 `UNIT_CENTI` 가 아니거나, 금액이 정수 글자로 읽히지 않는 것이다. 보는 가격은 운임 합계와, 판매처 여러 곳 조합일 때 각 예약 단위 가격이다. 조합은 한 단위라도 읽을 수 없으면 읽을 수 없음이고, 아니고 한 단위라도 가격 없음이면 가격 없음이다. 수를 `notes` 로 알린다. 가격 확인 중(갱신 전)인 운임은 내되 그 수를 `notes` 로 알린다. 가격 있는 운임이 하나도 없을 때 읽을 수 없는 운임이 하나라도 있으면 `PARSE_ERROR`(`reason: PRICE_UNREADABLE`)다 (시간 상한에 멈췄어도 같다. 금액 형식 문제는 더 물어도 같다). 까닭: 매일 감시(`scripts/monitor/api_check.py` `UNKNOWN_CODES`)는 `FARE_UNAVAILABLE` 을 확인 못 함으로, `PARSE_ERROR` 를 고장(`api-broken`)으로 센다. 금액 형식이 바뀐 고장을 매진으로 내면 감시가 못 잡는다. 가격 있는 운임이 하나라도 있으면 그 운임을 내고 `notes` 로만 알린다. sonar 에서 가격 없음 운임은 아직 실제로 본 적이 없다 (radar 규칙을 옮겼다).
+- **연결 운임 순서**: `linkedItinerary: true` 운임은 공동운항편을 다른 편명으로 파는 운임이고, 웹 상세 패널은 원래 판매처 운임 뒤(구분선 아래)에 둔다 (DetailsPanel 청크 `[...Ee, ...Te]`, DetailsPanel-Acorn 청크 `q = e => !e.linked_itinerary`, 2026-11-30 번들 대조. Bootstrap `mapSonarV3PricingOptions` 는 값이 없거나 false·null 이면 원래 판매처 운임으로 읽는다). baenggipyo 도 원래 판매처 운임 → 연결 운임 순이고, 각 묶음 안은 웹처럼 다시 세우지 않고 sonar `pricingOptions` 순서 그대로다 (웹 Bootstrap `mapSonarV3PricingOptions`·284 청크 모듈 95903 은 거르고 바꾸기만 하고 정렬하지 않는다. 가격순 정렬 `ue` 는 운임 조건 필터를 고를 때만 쓴다, 2026-11-29 번들, 2026-11-30 대조. 실측 응답 6개 운임 75개는 모두 금액 오름차순이었다. 웹은 응답의 `pricingOptionIdsByAttribute` 가 비지 않으면 `attributes` 가 빈 항목의 `pricingOptionIds` 순서로 다시 꺼내고 거기 없는 운임은 빼지만(Bootstrap `mapSonarV3Itineraries`), 실측 6개 모두 `[]` 라 baenggipyo 는 이 칸을 읽지 않는다. 비어 오지 않는 응답은 아직 보지 못했다 (미확인)). 대표 가격·`cheapest_seller` 는 웹 맨 윗줄과 같은 원래 판매처 첫 운임(실측에서는 가장 싼 운임, 모두 연결 운임이면 첫 연결 운임)이라, 연결 운임이 더 싸면 `offers` 의 최저가보다 비쌀 수 있다 (출력 계약의 "대표 가격은 최저가" 의 예외. 웹 맨 윗줄과 같게 한 것이다). `seller_count` 는 서로 다른 판매처 수라 같은 판매처의 원래 운임과 연결 운임을 한 번만 센다. 실측 운임 310개(2026-11-29~30, ICN↔NRT·ICN→LAX, 공동운항 DL7835 포함)는 모두 false 라 true 응답은 아직 본 적이 없다. 웹이 연결 운임 줄에 붙이는 공동운항 안내(224 청크 `codeshareMessageProps`)는 내지 않는다 (웹에만 있음). 응답 `itinerary.id` 를 요청 ID 와 맞춰 보지 않는 까닭: 응답은 항공권을 `itinerary` 하나로 담고 연결 항공권은 그 안의 운임 표시로 오며, 웹도 맞춰 보지 않는다 (리뷰 오탐 2026-11-30).
+- **따로 예약하는 조합**: 전처럼 예약 단위마다 한 줄(`fare_name` `…만 (나머지는 …에서 따로 예약)`), sonar 가 준 자리(실측에서는 금액 순서 자리)에 선다.
+- **예약 링크**: `offers[].url` 은 sonar 가 준 `https://www.skyscanner.net/transport_deeplink/...` 절대 주소 그대로다 (radar 는 `.co.kr` 에 이은 상대 경로였다). 열면 판매처 예약 화면으로 간다 (2026-11-29 와이페이모어 예약 게이트웨이로 열림 확인).
+- **끝나지 않았을 때**: 판매처 가격 갱신이 상한에 멈춰도 가격 있는 운임을 받았으면 내고 '판매처가 더 있거나 가격이 바뀔 수 있습니다' 를 `notes` 로 알린다 (요청 제한이면 풀리는 때를 넣는다). 첫 상세 응답 뒤 폴링 요청이 실패하면(서버 오류 재시도 끝·전송 오류) '스카이스캐너 판매처 가격 갱신 요청이 실패해 멈춰, ...', 판매처 가격 응답에 `bookingSessionId` 가 한 번도 오지 않아 더 묻지 못하면 '스카이스캐너 판매처 가격 응답에 세션 ID 가 없어 갱신을 이어서 묻지 못하고 멈춰, ...' 를 알린다. 가격 있는 운임을 못 받았으면 notes 가 아니라 그 에러다 (세션 ID 없음은 `PARSE_ERROR`, `reason: SESSION_ID_MISSING`). 첫 상세 요청이 실패하면 에러다. radar 검색이 끝나기 전에 멈췄어도 항공권을 찾았으면 '판매처가 더 있을 수 있습니다' 안내는 내지 않는다. 판매처가 radar 가 아니라 sonar 에서 오기 때문이다.
+- **에러**: radar 가 요청 제한으로 멈췄는데 항공권을 아직 못 찾았거나 sonar 첫 요청이 요청 제한에 걸리면 `RATE_LIMITED` (radar 가 멈춰도 항공권을 찾았으면 sonar 를 묻고, 첫 요청은 요청 제한 훅이 최대 60초 기다려 슬롯을 잡는다). 가격 있는 운임을 못 받았을 때 `get_flight` 는 ① 멈춘 까닭이 있으면 그 에러(요청 제한 `RATE_LIMITED`, 세션 ID 없음 `PARSE_ERROR`(`SESSION_ID_MISSING`), 폴링 요청 실패(httpx 오류, `handle_errors` 가 코드를 붙임), null 이어짐 `SEARCH_INCOMPLETE`) ② 읽을 수 없는 운임이 하나라도 있으면 `PARSE_ERROR`(`PRICE_UNREADABLE`) ③ 완료 표시까지 끝났으면 `FARE_UNAVAILABLE`(`reason: NOT_IN_RESULTS`), 40초 상한이면 `SEARCH_INCOMPLETE` 순으로 고른다. `itinerary` 를 한 번도 받지 못한 채 `itinerary: null` 이 `SONAR_MISSING_RESPONSES`(3)번 이어지면(`pollingCompleted` 없이) 폴링을 멈추고 `UPSTREAM_ERROR`(`reason: SEARCH_INCOMPLETE`)다 (없는 ID 로 상세 1회 + 폴링 2회가 모두 `pollingCompleted: false`·`itinerary: null` 이었다, 2026-11-29. 운임이 빈 `itinerary` 라도 한 번 오면 그 뒤 null 은 세지 않는다). 이 갈래는 운임이 없어 늘 에러다 (`notes` 로 내는 갈래가 없다). 리뷰 수정 2026-11-29: null 이 이어진 경우는 radar 가 있다고 확인한 뒤라 매진으로 단정하지 않고 `SEARCH_INCOMPLETE` 로 낸다 (매진으로 내면 hint "이 항공권은 빼고 다시 찾으세요" 를 따라 아직 파는 항공권을 버릴 수 있다. 있는 항공권에서 null 이 먼저 오는 실례는 아직 없다). 리뷰 오탐 2026-11-29: 판매처 가격 조회가 완료 표시까지 끝났는데 가격 있는 운임이 없고 읽을 수 없는 운임도 없으면 `FARE_UNAVAILABLE` 이 맞다. 웹 상세 화면에도 보여 줄 판매처가 없다 (코드 자리에도 주석이 있다). 첫 응답이 이미 완료 표시이고 `itinerary` 가 null 이어도 서버가 끝났다고 한 것이라 같다.
+- **운임 조건은 내지 않는다**: sonar `pricingOptions[].fare` 의 `cabinBaggage`·`checkedBaggage`·`legBaggage`·`advanceChange`·`cancellation`·`seatPreReservation`·`upgradeEligibility` 가 5편 78개 운임 모두 비어 있었고 `brandNames` 는 늘 '일반석' 이었다 (트리니티·제주항공·아시아나·대한항공 인천→나리타, 루프트한자 인천→프랑크푸르트, 2026-11-27~29). radar 응답에는 이 칸이 없다. 그래서 `baggage_included` 는 늘 null 이다.
 
 ### 날짜별 최저가 달력
 
@@ -175,17 +192,17 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 - **편명**: `flightNumber` 는 숫자만이라 `marketingCarrier.displayCode`(IATA)를 앞에 붙인다. `alternateId`(`S~`)는 내부 코드다.
 - **구간 없는 항공권**: `legs` 나 `segments` 가 빈 항공권은 보여 줄 수 없어 `search flights` 가 빼고 그 수를 `notes` 로 알린다. `flight` 도 결과에 없는
   것(`NOT_IN_RESULTS`)으로 낸다. 실측 244·202·999건에는 없었다 (2026-10-11).
-- **판매처 링크**: `pricingOptions[].items[].url` 은 상대 경로라 사이트 주소를 붙인다 (4,693개 모두. 절대 주소로 오면 그대로 쓴다, `_deeplink`). 하나에
+- **판매처 링크**: radar `pricingOptions[].items[].url` 은 상대 경로라 사이트 주소를 붙인다 (4,693개 모두. 절대 주소로 오면 그대로 쓴다, `_deeplink`). `flight` 의 링크는 sonar 가 준 `skyscanner.net` 절대 주소다 ([판매처 가격](#판매처-가격-sonar-상세)). 하나에
   1~2KB 라 `flight --limit`(기본 10)으로 자른다.
-- **가격 없는 판매처 운임**: `pricingOptions[]` 중 `unpricedType`(`itinerary_not_returned`·`partner_not_selected`)이 있는 운임은 `price.amount` 가 0 이다
-  (ICN→LHR 1,312개 중 31개, 부산↔후쿠오카 3,375개 중 175개 모두. 대표 가격으로 쓰인 것은 없었다, 2026-10-11). 살 수 있는 가격이 아니라 `flight` 의
-  `offers` 와 `seller_count` 에서 빼고 뺀 수를 `notes` 로 알린다 (`_priced_options`). 전에는 `버진애틀랜틱항공 0원` 이 맨 앞에 나왔다.
-  판매처 운임이 **모두** 가격 없음인 항공권은 살 수 있는 가격이 없어 `search flights` 가 빼고 그 수를 `notes` 로 알리며, `flight` 는 결과에 없는 것
-  (`NOT_IN_RESULTS`)으로 낸다. ICN→BCN 203건에는 없었고(일부 운임만 가격 없음 36건) 대표 가격이 가격 없음 운임인 것도 없었다 (2026-10-11).
+- **가격 없는 판매처 운임** (radar 검색 결과): `pricingOptions[]` 중 `unpricedType`(`itinerary_not_returned`·`partner_not_selected`)이 있는 운임은 `price.amount` 가 0 이다
+  (ICN→LHR 1,312개 중 31개, 부산↔후쿠오카 3,375개 중 175개 모두. 대표 가격으로 쓰인 것은 없었다, 2026-10-11). 살 수 있는 가격이 아니라 `search flights` 의
+  `seller_count` 에서 빼고 (`_priced_options`), 판매처 운임이 **모두** 가격 없음인 항공권은 `search flights` 가 빼고 그 수를 `notes` 로 알린다.
+  `flight` 는 sonar 에서 같은 규칙으로 거른다 ([판매처 가격](#판매처-가격-sonar-상세)). ICN→BCN 203건에는 없었고(일부 운임만 가격 없음 36건) 대표 가격이 가격 없음 운임인 것도 없었다 (2026-10-11).
   ICN→BKK 12/4 편도 253건도 가격 없음 운임 49개(`itinerary_not_returned` 36, `partner_not_selected` 13)는 있었지만 대표 가격(`price.raw`)이 0 인
   항공권은 없었다 (2026-11-01). 그래서 대표 가격은 0 을 따로 거르지 않는다.
-- **판매처 수**: `seller_count` 는 가격을 준 운임 수다. 한 판매처 운임은 판매처마다 하나라 판매처 수와 같다 (ICN→BCN 203건 모두, 2026-10-11).
-  판매처 여러 곳에서 따로 예약하는 조합(아래)은 운임 하나로 센다.
+- **판매처 수**: `search flights` 의 `seller_count` 는 radar 에서 가격을 준 운임 수다. radar 의 한 판매처 운임은 판매처마다 하나라 판매처 수와 같다 (ICN→BCN 203건 모두, 2026-10-11).
+  `flight` 는 sonar 운임의 판매처 ID(없으면 이름)로 서로 다른 판매처를 센다. sonar 는 같은 판매처가 원래 운임과 연결 운임을 둘 다 줄 수 있어 운임 수와 다를 수 있고, 그때는 `notes` 에 둘을 함께 쓴다 ([출력 계약](../output-contract.md)). 판매처를 알 수 없는 운임은 따로 하나로 센다 (리뷰 수정 2026-11-30).
+  판매처 여러 곳에서 따로 예약하는 조합(아래)은 판매처 묶음 하나로 센다.
 - **대표 가격의 판매처**: `cheapest_seller` 는 `price.pricingOptionId` 와 운임 ID 가 같은 판매처 운임의 판매처다. 대표 가격에 운임 ID 가 없으면 어느
   운임인지 모르므로 `null` 이다 (ID 가 없는 운임과 짝지으면 다른 판매처를 낸다, `_cheapest_option`).
 - **셀프 환승**: `isSelfTransfer: true` 는 표를 따로 사서 갈아타는 여정이라 연결편을 놓쳐도 보호받지 못하고 짐을 다시 부쳐야 할 수 있다. 출력에
@@ -193,17 +210,20 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
   보지 못했다 (2026-10-11). 보이면 노선과 수를 여기에 적는다.
 - **따로 예약하는 조합**: `items` 가 여럿인 운임은 판매처 여러 곳에서 따로 예약한다. 부산↔후쿠오카 왕복 운임 3,375개 중 6개였고, `agentIds` 에 판매처가
   둘(`easr`, `tway`), `items[]` 마다 `agentId`·`price`·`segmentIds`·`url` 이 따로 있으며 단위 가격의 합이 운임 가격이었다 (2026-10-11). 한 줄로 내면 다른
-  구간의 예약 링크가 빠지므로 `flight` 는 단위마다 한 줄(`fare_name`: `PUS→FUK만 (나머지는 … 에서 따로 예약)`)을 내고, 조합도 조합 합계로 한 판매처
-  운임과 함께 싼 순으로 세운다. 한 판매처 운임 뒤에 따로 두면 조합이 대표 가격일 때 `--limit` 에 잘려 `offers` 에 대표 가격의 운임이 없었다
-  (2026-10-13 리뷰). 대표 가격이 조합이면 `cheapest_seller` 는 판매처 이름을 ` + ` 로 잇는다. 인천↔도쿄 왕복 2,813건 중 35건에 조합이 있었고, 그
+  구간의 예약 링크가 빠지므로 `flight` 는 (sonar 의 예약 단위 `pricingItems` 도 같다) 단위마다 한 줄(`fare_name`: `PUS→FUK만 (나머지는 … 에서 따로 예약)`)을 내고, 조합도 sonar 가
+  준 자리에 둔다 ([연결 운임 순서](#판매처-가격-sonar-상세)). radar 때는 조합을 한 판매처 운임 뒤에 따로 두어, 조합이 대표 가격일 때 `--limit` 에 잘려 `offers` 에
+  대표 가격의 운임이 없었다 (2026-10-13 리뷰). 대표 가격이 조합이면 `cheapest_seller` 는 판매처 이름을 ` + ` 로 잇는다. 인천↔도쿄 왕복 2,813건 중 35건에 조합이 있었고, 그
   응답으로 `--limit` 이 조합 줄을 가르지 않는 것을 확인했다 (2026-10-12).
 - **검색 미완료**: `flight` 가 60초 안에 `complete` 를 받지 못했는데 그 항공권이 아직 없으면 매진으로 단정하지 않고 `UPSTREAM_ERROR`
-  (`reason: SEARCH_INCOMPLETE`)로 낸다. `FARE_UNAVAILABLE` 의 hint(후보에서 빼라)를 따르면 아직 파는 항공권을 버리기 때문이다. 찾았으면 판매처가 더
-  있을 수 있다고 `notes` 로 알린다.
+  (`reason: SEARCH_INCOMPLETE`)로 낸다. `FARE_UNAVAILABLE` 의 hint(후보에서 빼라)를 따르면 아직 파는 항공권을 버리기 때문이다. 찾았으면 판매처는
+  sonar 에서 오므로 검색이 끝나지 않았다는 안내는 내지 않는다. 판매처 가격 갱신이 상한에 멈춘 것은 따로 알린다 ([판매처 가격](#판매처-가격-sonar-상세)).
 
 ## 웹과 다른 점
 
 [웹 화면과의 대응](../provider-conventions.md#웹-화면과의-대응) 원칙에 따라, 웹과 다른 점과 그래도 사실이 어긋나지 않는 까닭을 적는다 (확인한 날짜는 2026-11-27 웹 대조).
+
+- **`flight` 판매처 가격 갱신 시간 상한**: 웹은 판매처 가격 폴링이 끝날 때까지 기다리지만 baenggipyo 는 첫 응답 뒤 40초(`SONAR_POLL_SECONDS`)에서 멈추고 받은 데까지 낸다. 40초 상한에 멈췄으면 같은 sonar 응답의 값이라 사실은 어긋나지 않고, `notes` 로 판매처가 더 있거나 가격이 바뀔 수 있다고 알린다 (2026-11-29, 상세 1 + 폴링 4회에 끝났다). 또 `itinerary` 를 한 번도 받지 못한 채 `itinerary: null` 이 세 번 이어지면 멈추고 매진이 아니라 확인 못 함(`SEARCH_INCOMPLETE`)으로 낸다 (없는 ID 로 부르면 서버가 완료 표시 없이 null 만 이어 줬고 웹도 그 항공권의 판매처를 보여 줄 수 없다. 웹에 없는 매진 판정을 만들지 않고 모른다고 알려 사실이 어긋나지 않는다, 2026-11-29). 이 갈래는 운임이 없어 `notes` 없이 에러로만 낸다. 폴링에서 뒤 응답이 `itinerary: null` 이거나 판매처 운임 목록이 비어 와도 앞에서 받은 판매처 운임을 버리지 않고 낸다 (웹이 뒤 응답이 비었을 때 어떻게 보이는지는 확인하지 않았다. 낸 운임은 같은 sonar 세션에서 이미 받은 값이라 사실은 어긋나지 않는다). 뒤 응답이 그렇게 이어지면 완료 표시가 오거나 상한까지 묻고, 상한이면 받은 운임을 내며 판매처가 더 있거나 가격이 바뀔 수 있다고 `notes` 로 알린다. 한계: 뒤 응답의 운임 목록이 비지 않았으면 그 운임이 모두 가격 없음이어도 뒤 응답을 쓴다 (같은 판매처 목록에 대한 서버의 새 판단으로 본다). "가격 확인 중" 안내는 낸 운임이 들어 있던 응답의 갱신 상태로 센다. 실측: 2026-11-29 있는 항공권 1건은 첫 sonar 응답부터 `itinerary` 와 운임 11개가 왔고 null 은 없었다 (한 건뿐이라 있는 항공권도 처음에 null 이 올 수 있는지는 아직 모른다).
+- **`flight` 의 radar 재검색**: 웹 상세 화면은 검색 결과에서 항공권을 눌러 열지만 baenggipyo 는 항공권 ID 로 같은 조건의 radar 검색을 다시 돌려 여정·셀프 환승을 정한다. 웹도 검색 결과에서 같은 radar 응답으로 여정을 보여 주고 그 검색 세션으로 sonar 를 부르므로 같은 값이다. 판매처 운임·대표 가격은 sonar 값이라 `search flights`(radar)와 다를 수 있고 `flight` 가 웹 상세와 같다 (2026-11-29).
 
 - **다구간 `--sort 출발시각`**: 웹 다구간에는 출발시각 정렬이 없다 (번들 모듈 75247). 사용자가 고른 정렬이고 첫 구간 출발(출력 값) 기준이라 된다.
 - **검색할 수 없는 자동완성 후보**: 웹은 `GENERAL_SEARCH_V2` 항목의 안쪽 `AirportInformation` 이 없거나 `GeoId` 가 비어도 화면에서 지우지 않지만(4076 청크 모듈 88788 `_E`, 그 뒤 거르는 곳 없음) 그 후보는 고르면 검색할 수 없다. baenggipyo 는 엔티티 ID 가 없는 일반 후보와 같은 기준으로 뺀다. 바깥 장소 이름만 비면 웹처럼 안쪽 공항을 남기고 `near: null` 이다 (2026-11-28).
@@ -218,6 +238,8 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 | `GET /g/autosuggest-search/api/v1/search-flight/{시장}/{로캘}/{검색어}` | `autosuggest_search_search_flight_v1` |
 | `POST /g/radar/api/v2/web-unified-search/` | `radar_web_unified_search_v2` |
 | `GET /g/radar/api/v2/web-unified-search/{sessionId}` | `radar_web_unified_search_poll_v2` (경로 파라미터만 다른 같은 경로라 뜻으로 구분) |
+| `POST /g/sonar/v3/itinerary/details` | `sonar_itinerary_details_v3` (`flight` 의 판매처 운임) |
+| `POST /g/sonar/v3/itinerary/details/poll` | `sonar_itinerary_details_poll_v3` (같은 경로에 `/poll` 이 붙은 폴링) |
 | `POST /g/search-intent/v1/pricecalendar` | `search_intent_pricecalendar_v1` |
 | `POST /g/search-intent/v1/pricecalendar/month` | `search_intent_pricecalendar_month_v1` (월별 최저가. 명령에서 쓰지 않아 구현하지 않았다) |
 
@@ -249,25 +271,26 @@ KRW 를 요청하면 원으로 온다 (`price.raw` 는 `175500.0` 처럼 실수,
   (2026-10-12). 큰 검색에서 폴링 한 번에 받기만 8초라 검증을 건너뛰어도 크게 줄지 않고, 건너뛰려면 client 가 검증하지 않은 응답을 돌려줘야 한다.
   메모리는 다르다: 파싱한 dict 154MB, 모델 233MB 라 앞 응답을 들고 다음 응답을 받으면 두 벌이 겹친다. 그래서 `run_search` 는 다음 폴링 전에 앞
   응답을 놓는다. 놓은 뒤 폴링이 로컬 요청 제한에 걸리면 받은 결과를 잃으므로, 놓기 전에 `RateLimiter.reserve_ahead()` 로 폴링 요청의 슬롯을 먼저
-  잡아 두고, 잡지 못하면 받은 데까지 돌려준다 (시간당 30회 상한은 검색 도중에 닿기 쉽다). 미리 보기만 하고 놓은 뒤에 예약하면 그 사이 다른 프로세스가
+  잡아 두고, 잡지 못하면 받은 데까지 돌려준다 (분당 상한은 검색 도중에 닿을 수 있다). 미리 보기만 하고 놓은 뒤에 예약하면 그 사이 다른 프로세스가
   마지막 슬롯을 가져갈 수 있다 (2026-10-13 리뷰). 슬롯은 폴링 시간 상한까지 남은 시간 안의 것만 잡는다(`reserve_ahead(within=…)`). 상한 검사 뒤에
   슬롯 대기(최대 60초)가 붙으면 검색 한 번이 2분 가까이 걸린다 (2026-10-17 리뷰). 잡은 뒤에 다른 프로세스가 쿨다운을 걸거나 폴링이 봇 차단을 받으면
-  여전히 에러로 끝난다. 폴링이 서버 오류(5xx·타임아웃)로 재시도할 때 재시도는 슬롯을 새로 잡으므로, 그때 시간당 상한에 닿아도 `RATE_LIMITED` 로
-  끝난다 (일부러: 재시도 슬롯까지 미리 잡으면 대개 쓰지 않을 슬롯이 시간당 30회를 깎고, 받은 결과를 지키려면 앞 응답을 들고 있어야 해 메모리가 두 벌이 된다).
+  여전히 에러로 끝난다. 폴링이 서버 오류(5xx·타임아웃)로 재시도할 때 재시도는 슬롯을 새로 잡으므로, 그때 분당 상한에 닿아도 `RATE_LIMITED` 로
+  끝난다 (일부러: 재시도 슬롯까지 미리 잡으면 대개 쓰지 않을 슬롯이 분당 상한을 깎고, 받은 결과를 지키려면 앞 응답을 들고 있어야 해 메모리가 두 벌이 된다).
   client 는 응답을 `model_validate_json(response.content)` 로 바로 검증해 중간 dict 를 만들지 않는다. 37MB 가상 응답에서 최대 메모리가
   290MB → 246MB 로 줄었다 (2026-10-13 측정). 남은 대부분은 모델이 보존하는 모르는 필드(`extra='allow'`)다. 버리면 115MB 까지 줄지만
   응답 모델 규약([요청·응답 모델](../provider-conventions.md#요청응답-모델))과 달라 그대로 둔다.
 
 ## 요청 제한
 
-`default_rate_limit` 은 3초·분당 12회·**시간당 30회**·쿨다운 30분(거듭 차단되면 두 배씩, 최대 4시간)이다. 분당 상한만으로는 수십 분에 걸친 누적을
-막지 못해 시간당 상한과 늘어나는 쿨다운을 둔다. 막히지 않는다는 보장은 아니고, 막히면 에이전트가 네이버로 넘어가게 안내한다 (`docs/llm.md`).
-폴링도 요청 제한 훅을 거친다. 값은 브라우저 방식으로 바꾼 뒤에도 그대로이고, 첫 화면(홈)이 스스로 보내는 요청은 세지 않는다 ([봇 차단](#봇-차단)).
+`default_rate_limit` 은 네이버와 같은 1초·분당 30회·시간당 상한 없음·쿨다운 15분(거듭 막혀도 늘지 않는다)이다. 한계를 재서 정한 값이 아니라
+막히지 않는다는 보장은 아니고, 막히면 에이전트가 네이버로 넘어가게 안내한다 (`docs/llm.md`).
+폴링도 요청 제한 훅을 거친다 (`flight` 한 번은 radar 2~5 + sonar 1~6회라 요청이 많이 든다). 첫 화면(홈)이 스스로 보내는 요청은 세지 않는다 ([봇 차단](#봇-차단)).
 재시도 술어는 `should_retry_skyscanner` 다. 공통 술어(`should_retry_idempotent`)에서 API 응답 500 을 뺀다. API 응답 500 은 요청 값 때문에 늘 같은 응답이 오는 경우가 있어
-(달력에 도시 IATA `SEL` → 500 `Application error processing RPC`) 다시 보내면 시간당 30회 중 3회를 같은 실패에 쓴다. 첫 화면 문서 5xx(`EntryStatusError`)는 요청 값과 상관없는 사이트 장애라 빼지 않고 다른 5xx 처럼 다시 보낸다. 502·503·504 같은 중계 오류와
+(달력에 도시 IATA `SEL` → 500 `Application error processing RPC`) 다시 보내도 같은 응답이라 같은 실패에 요청을 세 번 쓰지 않는다 (요청이 늘면 봇 차단을 받기 쉽다). 첫 화면 문서 5xx(`EntryStatusError`)는 요청 값과 상관없는 사이트 장애라 빼지 않고 다른 5xx 처럼 다시 보낸다. 502·503·504 같은 중계 오류와
 timeout·연결 오류·원격 프로토콜 오류(`RETRYABLE_TRANSPORT_ERRORS`)는 그대로 다시 보낸다 (두 번까지 더, 모두 3번). CORS 막힘·프록시·인증서 오류는 다시 보내도 같아 재시도하지 않는다.
 
 ## API 변경 시 점검
 
 번들 경로가 시장마다 다를 수 있으니(`www.skyscanner.co.kr` 홈 = `banana`) 홈 HTML 의 `runtime-main.*.js` 청크 표부터 본다. 브라우저로 홈을 열었을 때 `_px3` 가 생기는지 → 자동완성·검색의 웹 헤더(`X-Skyscanner-*`·`PageType` 등)
-→ 검색 본문 `legs` 모양 → 폴링 상태값 → `pricingOptions`·`agents` → 달력 본문의 `headers` 객체 순으로 확인한다.
+→ 검색 본문 `legs` 모양 → 폴링 상태값 → `pricingOptions`·`agents` → 달력 본문의 `headers` 객체 → `flight` 의 sonar(`Grpc-Metadata-x-Skyscanner-*` 헤더 → 본문 `userPreferences`·`searchSessionId` → 응답 `pollingCompleted`·`bookingSessionId`·`itinerary` → `pricingOptions[].price` 의 `amount`·`unit`(`UNIT_CENTI`)·`currencyCode`) 순으로 확인한다.
+금액 형식이 바뀌면 `PARSE_ERROR`(`PRICE_UNREADABLE`)로 감시가 고장으로 잡지만, sonar 가 늘 null 만 주면 `SEARCH_INCOMPLETE` 라 `api-blocked` 로만 드러나니 `flight` 묶음이 사흘 확인 못 함이면 sonar 부터 본다.
