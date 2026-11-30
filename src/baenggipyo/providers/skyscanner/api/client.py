@@ -61,7 +61,7 @@ def should_retry_skyscanner(exc: BaseException) -> bool:
     """`should_retry_idempotent` 에서 API 응답 500 을 뺀다.
 
     API 응답의 500 은 요청 값 때문에 늘 같은 응답이 오는 경우가 있다 (달력에 도시를 IATA `SEL` 로 주면 500 `Application error processing RPC`).
-    시간당 요청 상한(30회)이 빠듯해 같은 실패에 요청을 세 번 쓰지 않는다. 502·503·504 같은 중계 오류와 다시 보내면 나을 수 있는 전송 오류(`RETRYABLE_TRANSPORT_ERRORS`: 시간 초과·연결 실패·응답 중 끊김)는 다시 보낸다.
+    다시 보내도 같은 응답이라 같은 실패에 요청을 세 번 쓰지 않는다 (요청이 늘면 봇 차단을 받기 쉽다). 502·503·504 같은 중계 오류와 다시 보내면 나을 수 있는 전송 오류(`RETRYABLE_TRANSPORT_ERRORS`: 시간 초과·연결 실패·응답 중 끊김)는 다시 보낸다.
     빼는 것은 API 응답 500 뿐이다. 첫 화면 문서의 5xx(`EntryOpenError`)는 요청 값과 상관없는 사이트 장애라 다른 5xx 처럼 다시 보낸다.
     """
     if (
@@ -104,8 +104,8 @@ class SkyscannerClient(BaseHTTPClient):
 
     Args:
         host: 호스트 (스킴 제외). Defaults to 'www.skyscanner.co.kr'.
-        rate_limit: 요청 제한 정책. Defaults to 3초 간격·분당 12회·시간당 30회·차단 후 30분 쿨다운(거듭되면 두 배씩, 최대 4시간).
-            분당 상한으로는 수십 분에 걸친 누적을 막지 못해 시간당 상한을 둔다. 막히지 않는다는 보장은 아니다.
+        rate_limit: 요청 제한 정책. Defaults to 1초 간격·분당 30회·429·봇 차단 후 15분 쿨다운 (네이버와 같다. 거듭 막혀도 늘지 않는다).
+            막히지 않는다는 보장은 아니다.
 
     Attributes:
         base_url: `url_schema` 와 `host` 로 만든 베이스 URL.
@@ -125,11 +125,9 @@ class SkyscannerClient(BaseHTTPClient):
 
     source_name: ClassVar[str] = 'skyscanner'
     default_rate_limit: ClassVar[dict[str, object]] = {
-        'min_interval': 3.0,
-        'max_per_minute': 12,
-        'max_per_hour': 30,
-        'cooldown': 1800,
-        'max_cooldown': 14400,
+        'min_interval': 1.0,
+        'max_per_minute': 30,
+        'cooldown': 900,
     }
 
     browser_entry_url: ClassVar[str] = 'https://www.skyscanner.co.kr/'

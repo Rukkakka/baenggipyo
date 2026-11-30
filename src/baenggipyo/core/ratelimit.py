@@ -46,8 +46,8 @@ WINDOW_SECONDS: float = 60.0
 HOUR_SECONDS: float = 3600.0
 # 거듭 차단될 때 쿨다운을 두 배씩 늘리는 횟수 상한 (2 ** n 이 넘치지 않게. 실제 길이는 max_cooldown 이 먼저 막는다)
 MAX_BLOCK_STREAK: int = 20
-# 서버 `Retry-After` 를 따르는 상한. 이보다 길게(먼 날짜 포함) 오면 잘못 온 값으로 보고 줄인다. 그대로 따르면 `limits --reset` 전까지
-# 그 소스를 못 쓴다. 우리가 스스로 거는 가장 긴 쿨다운(스카이스캐너 max_cooldown 4시간)과 같은 길이다
+# 서버 `Retry-After` 를 따르는 상한. 이보다 길게(먼 날짜 포함) 오면 잘못 온 값으로 보고 4시간으로 줄인다. 그대로 따르면 `limits --reset` 전까지
+# 그 소스를 못 쓴다
 MAX_RETRY_AFTER_SECONDS: float = 4 * HOUR_SECONDS
 # Windows 는 다른 프로세스가 열고 있는 파일을 replace 로 바꾸거나 바뀌는 중인 파일을 열면 잠깐 PermissionError 가 난다. 몇 번 다시 해 본다
 SHARING_RETRIES: int = 5
@@ -140,6 +140,8 @@ class RateLimitPolicy(BaseModel):
         int | None,
         Field(ge=1, description='최근 60초 동안 최대 요청 수')
     ] = None
+    # 리뷰 오탐 (2026-11-30): 두 소스의 기본 정책은 max_per_hour·max_cooldown 을 쓰지 않지만 닿지 않는 코드가 아니다. 파이썬 클라이언트가
+    # rate_limit=RateLimitPolicy(max_per_hour=…, max_cooldown=…) 로 켤 수 있고 tests/test_ratelimit.py 가 두 갈래를 태운다
     max_per_hour: Annotated[
         int | None,
         Field(ge=1, description='최근 1시간 동안 최대 요청 수')
@@ -477,7 +479,7 @@ class RateLimiter:
         """현재 쿨다운·최근 60초(시간당 상한이 있으면 1시간도) 요청 수를 돌려준다. 읽기만 해서 잠그지 않고, 상태 디렉터리에 쓸 권한이 없어도 된다.
 
         시간당 상한이 있으면 남은 요청 수(`requests_remaining_hour`)와, 다 썼을 때 한 칸이 비기까지 남은 초(`hour_slot_wait_seconds`,
-        남았으면 0)도 준다. 명령마다 드는 요청 수가 달라(스카이스캐너 검색 보통 4~7회, 큰 검색 10회까지) 명령 몇 번이 남았는지는 세지 않는다.
+        남았으면 0)도 준다. 명령마다 드는 요청 수가 달라 명령 몇 번이 남았는지는 세지 않는다.
         """
         state = self._read_state()
         now = time.time()

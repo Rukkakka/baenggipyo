@@ -175,7 +175,7 @@ def test_notes_come_first_and_vanish_when_empty(capsys: pytest.CaptureFixture[st
 
 def test_four_letter_code_is_rejected_before_any_request() -> None:
     # 스카이스캐너 explore 의 sky_code 'CJUA'(제주) 자동완성은 청주·청두를 돌려준다 (2026-10-20 실측). 비슷한 후보를 권하면
-    # 에이전트가 힌트대로 청주를 검색한다. 입력만 보고 알 수 있어 앞 구간 출발지의 해석 요청(스카이스캐너는 시간당 상한)도 보내지 않는다
+    # 에이전트가 힌트대로 청주를 검색한다. 입력만 보고 알 수 있어 앞 구간 출발지의 해석 요청도 보내지 않는다
     asked: list[str] = []
     with pytest.raises(AirportNotFoundError):
         resolve_route([('ICN', 'CJUA', '2026-11-01')], asked.append)
