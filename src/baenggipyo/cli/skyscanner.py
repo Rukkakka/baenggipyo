@@ -151,12 +151,12 @@ def flight_command(
     flight_id: FlightIdArgument,
     limit: Annotated[
         int,
-        typer.Option('--limit', min=1, max=MAX_OFFER_LIMIT, help='판매처 운임 수 (싼 순. 판매처 여러 곳의 조합은 줄이 여럿이어도 운임 하나로 센다)')
+        typer.Option('--limit', min=1, max=MAX_OFFER_LIMIT, help='판매처 운임 수 (웹 상세 화면 순서: 스카이스캐너가 준 순서(보통 싼 순)이고 연결 운임은 뒤. 판매처 여러 곳의 조합은 줄이 여럿이어도 운임 하나로 센다)')
     ] = DEFAULT_OFFER_LIMIT,
     offer_urls: OfferUrlsOption = DEFAULT_OFFER_URLS,
     pretty: PrettyOption = None,
 ) -> None:
-    """항공권 하나의 판매처별 가격과 예약 링크. 같은 조건으로 다시 검색해 찾는다 (검색 1회 + 폴링).
+    """항공권 하나의 판매처별 가격과 예약 링크. 같은 조건으로 다시 검색해 찾고(검색 1회 + 폴링), 판매처 가격은 웹 상세 화면처럼 따로 받는다(상세 1회 + 폴링).
 
     예: baenggipyo skyscanner flight <search flights 결과의 id>
     """

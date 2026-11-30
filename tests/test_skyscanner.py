@@ -1,8 +1,13 @@
+import json
 import logging
 
 import httpx
 import pytest
 
+from baenggipyo.core.errors import (
+    BaenggipyoError,
+    SearchIncompleteError,
+)
 from baenggipyo.core.ratelimit import (
     RateLimitedError,
     RateLimitPolicy,
@@ -117,7 +122,7 @@ def test_flight_id_round_trips_round_trip_itinerary() -> None:
 # --- 검색 폴링 ---
 
 def test_search_returns_received_results_when_next_poll_hits_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    # 시간당 상한은 검색 도중에 닿기 쉽다. 다음 폴링이 로컬 요청 제한에 걸리면 이미 받은 결과를 버리지 않고 notes 와 함께 돌려준다.
+    # 요청 상한에 검색 도중 닿을 수 있다. 다음 폴링이 로컬 요청 제한에 걸리면 이미 받은 결과를 버리지 않고 notes 와 함께 돌려준다.
     # 실제 API 로 맞추려면 요청 예산을 일부러 써야 해서 가짜 응답으로 본다
     monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
     sent: list[httpx.Request] = []
@@ -193,41 +198,207 @@ def test_search_drops_itinerary_whose_offers_are_all_unpriced() -> None:
 
 # --- 판매처별 가격 ---
 
-def test_flight_limit_never_splits_multi_seller_combo() -> None:
-    # 판매처 여러 곳에서 따로 예약하는 조합은 예약 단위마다 한 줄이라, --limit 이 줄을 세면 한 구간만 남아 나머지를 예약할 수 없다.
-    # 조합이 가장 싸면(대표 가격) 맨 앞에 와서 --limit 에 잘리지 않아야 한다.
-    # 조합과 그것을 가르는 limit 이 겹쳐야 나오는 드문 경우라 가짜 응답으로 본다 (실측은 2026-10-12 인천↔도쿄 왕복 응답으로 한 번 했다)
+def _sonar_price(krw: int | str) -> dict[str, object]:
+    # sonar 금액은 원의 100배 문자열 (UNIT_CENTI)
+    return {'currencyCode': 'KRW', 'amount': krw if isinstance(krw, str) else str(krw * 100), 'unit': 'UNIT_CENTI'}
+
+
+def _sonar_item(agent_id: str, price: dict[str, object], segment_ids: list[str]) -> dict[str, object]:
+    return {'agent': {'id': agent_id, 'name': agent_id, 'carrier': False}, 'uri': f'https://www.skyscanner.net/transport_deeplink/{agent_id}', 'price': price, 'segmentIds': segment_ids}
+
+
+def _flight_client_and_value(
+    sonar_options: list[dict[str, object]],
+    *,
+    sonar_response: dict[str, object] | None = None,
+    sonar_requests: list[httpx.Request] | None = None,
+    sonar_responses: list[dict[str, object]] | None = None,
+    radar_statuses: list[dict[str, object]] | None = None,
+) -> tuple[SkyscannerClient, str]:
+    """radar 검색은 항공권 X 의 여정만 주고(판매처 운임은 sonar 로 받는다), sonar 는 `sonar_options` 를 준다. 요청 경로로 둘을 가른다.
+
+    `sonar_response` 를 주면 sonar 는 그 응답을 주고, `sonar_requests` 를 주면 sonar 요청을 거기에 쌓는다. `sonar_responses` 는 sonar 요청마다 차례로 주는
+    응답이고(끝나면 마지막을 되풀이), `radar_statuses` 는 radar 요청마다 차례로 주는 `context` 다 (끝나면 마지막을 되풀이).
+    """
     def segment(segment_id: str, origin: str, destination: str) -> dict[str, object]:
         return {'id': segment_id, 'origin': {'displayCode': origin}, 'destination': {'displayCode': destination}}
 
-    def item(agent_id: str, amount: float, segment_ids: list[str]) -> dict[str, object]:
-        return {'agentId': agent_id, 'url': f'/{agent_id}', 'price': {'amount': amount}, 'segmentIds': segment_ids}
-
-    whole = [
-        {'pricingOptionId': agent_id, 'agentIds': [agent_id], 'price': {'amount': amount}, 'items': [item(agent_id, amount, ['s1', 's2'])]}
-        for agent_id, amount in (('a', 200000.0), ('b', 210000.0))
-    ]
-    combo = {'pricingOptionId': 'c', 'agentIds': ['ze', 'tw'], 'price': {'amount': 150000.0},
-             'items': [item('ze', 70000.0, ['s1']), item('tw', 80000.0, ['s2'])]}
-    body = {
+    radar = {
         'context': {'status': 'complete', 'sessionId': 's'},
         'itineraries': {
-            'results': [{'id': 'X', 'price': {'raw': 150000.0, 'pricingOptionId': 'c'}, 'pricingOptions': [*whole, combo], 'legs': [
+            'results': [{'id': 'X', 'legs': [
                 {'stopCount': 0, 'segments': [segment('s1', 'PUS', 'FUK')]}, {'stopCount': 0, 'segments': [segment('s2', 'FUK', 'PUS')]},
             ]}],
-            'agents': [{'id': agent_id, 'name': agent_id} for agent_id in ('a', 'b', 'ze', 'tw')],
+            'agents': [],
         },
     }
+    sonar = {'pollingCompleted': True, 'bookingSessionId': 'b', 'itinerary': {'id': 'X', 'pricingOptions': sonar_options}}
+
+    sonar_queue = list(sonar_responses or [])
+    radar_queue = list(radar_statuses or [])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if '/sonar/' not in request.url.path:
+            context = radar_queue.pop(0) if len(radar_queue) > 1 else radar_queue[0] if radar_queue else radar['context']
+            return httpx.Response(200, json={**radar, 'context': context})
+        if sonar_requests is not None:
+            sonar_requests.append(request)
+        if sonar_queue:
+            return httpx.Response(200, json=sonar_queue.pop(0) if len(sonar_queue) > 1 else sonar_queue[0])
+        return httpx.Response(200, json=sonar_response or sonar)
+
     busan = SkyscannerPlace(code='PUS', type='airport', sky_id='PUS', entity_id='1')
     fukuoka = SkyscannerPlace(code='FUK', type='airport', sky_id='FUK', entity_id='2')
     legs = [SkyscannerLeg(origin=busan, destination=fukuoka, date='2026-11-15'), SkyscannerLeg(origin=fukuoka, destination=busan, date='2026-11-18')]
-    value = flight_id(legs, SkyscannerFlightConditions(), 'X')
+    client = SkyscannerClient(rate_limit=RateLimitPolicy(min_interval=0))
+    client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(handler))
+    return client, flight_id(legs, SkyscannerFlightConditions(), 'X')
+
+
+def test_flight_limit_never_splits_multi_seller_combo() -> None:
+    # 판매처 여러 곳에서 따로 예약하는 조합은 예약 단위마다 한 줄이라, --limit 이 줄을 세면 한 구간만 남아 나머지를 예약할 수 없다.
+    # sonar 는 운임을 금액 순서로 주고 baenggipyo 는 그 순서를 지키므로(웹과 같다), 가장 싼 조합(대표 가격)이 맨 앞에 와서 --limit 에 잘리지 않아야 한다.
+    # 조합과 그것을 가르는 limit 이 겹쳐야 나오는 드문 경우라 가짜 응답으로 본다 (실측은 2026-10-12 인천↔도쿄 왕복 응답으로 한 번 했다)
+    whole = [
+        {'id': agent_id, 'price': _sonar_price(amount), 'pricingItems': [_sonar_item(agent_id, _sonar_price(amount), ['s1', 's2'])]}
+        for agent_id, amount in (('a', 200000), ('b', 210000))
+    ]
+    combo = {'id': 'c', 'mashup': True, 'price': _sonar_price(150000),
+             'pricingItems': [_sonar_item('ze', _sonar_price(70000), ['s1']), _sonar_item('tw', _sonar_price(80000), ['s2'])]}
     sellers: dict[int, list[str | None]] = {}
     for limit in (1, 2):
-        client = SkyscannerClient(rate_limit=RateLimitPolicy(min_interval=0))
-        client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
+        client, value = _flight_client_and_value([combo, *whole])
         with client:
             detail, _ = get_flight(client, value, offer_limit=limit)
         sellers[limit] = [offer.seller for offer in detail.offers]
     assert sellers == {1: ['ze', 'tw'], 2: ['ze', 'tw', 'a']}
     assert detail.cheapest_seller == 'ze + tw'
+    assert detail.total_price_krw == 150000 and detail.seller_count == 3
+
+
+def test_flight_seller_count_counts_sellers_not_fares() -> None:
+    # 같은 판매처가 원래 운임과 연결 운임을 함께 주면 판매처는 둘이고 운임은 셋이다 (출력 계약: seller_count 는 판매처 수)
+    def option(agent_id: str, amount: int, **extra: object) -> dict[str, object]:
+        return {'id': f'{agent_id}{amount}', 'price': _sonar_price(amount), 'pricingItems': [_sonar_item(agent_id, _sonar_price(amount), ['s1', 's2'])], **extra}
+
+    client, value = _flight_client_and_value([option('a', 300000), option('a', 150000, linkedItinerary=True), option('b', 310000)])
+    with client:
+        detail, notes = get_flight(client, value)
+    assert detail.seller_count == 2
+    assert [(offer.seller, offer.total_price_krw) for offer in detail.offers] == [('a', 300000), ('b', 310000), ('a', 150000)]
+    assert any('판매처 2곳이 운임 3개' in note for note in notes)
+
+
+def test_flight_drops_unreadable_sonar_fares_and_rounds_centi_up() -> None:
+    # sonar 의 가격 없음 운임 모양은 실측하지 못했다 (78개 모두 가격 있음). 통화·단위가 다르거나 정수가 아닌 금액·0원은 환율·추측 없이 빼고(웹도 0원은 가격 없음), centi 는 올린다
+    def option(option_id: str, price: dict[str, object], **extra: object) -> dict[str, object]:
+        return {'id': option_id, 'price': price, 'pricingItems': [_sonar_item(option_id, price, ['s1', 's2'])], **extra}
+
+    client, value = _flight_client_and_value([
+        option('ceil', _sonar_price('20000050')),
+        option('usd', {**_sonar_price(100), 'currencyCode': 'USD'}),
+        option('unit', {**_sonar_price(100), 'unit': 'UNIT_WHOLE'}),
+        option('text', _sonar_price('abc')),
+        option('unpriced', _sonar_price(100), unpricedType='UNPRICED_TYPE_ITINERARY_NOT_RETURNED'),
+        option('zero', _sonar_price(0)),
+    ])
+    with client:
+        detail, notes = get_flight(client, value)
+    assert [(offer.seller, offer.total_price_krw) for offer in detail.offers] == [('ceil', 200001)]
+    assert detail.seller_count == 1
+    assert any('가격을 읽을 수 없거나 가격 없음으로 온 판매처 운임 5개' in note for note in notes)
+
+
+def test_flight_missing_sonar_itinerary_is_search_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
+    # radar 에서 찾았는데 sonar 가 itinerary null 만 이어 주면 매진으로 단정하지 않고, 세 번에 끊어 SEARCH_INCOMPLETE 로 낸다 (2026-11-29 리뷰)
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    sent: list[httpx.Request] = []
+    client, value = _flight_client_and_value(
+        [], sonar_response={'pollingCompleted': False, 'bookingSessionId': 'b', 'itinerary': None}, sonar_requests=sent,
+    )
+    with client, pytest.raises(SearchIncompleteError) as raised:
+        get_flight(client, value)
+    assert raised.value.details['reason'] == 'SEARCH_INCOMPLETE'
+    assert len(sent) == 3
+
+
+def test_flight_only_unreadable_sonar_price_is_parse_error() -> None:
+    # 가격 있음 판정인데 단위를 읽을 수 없는 운임뿐이면 매진이 아니라 형식 문제라 PARSE_ERROR 로 낸다 (감시가 고장으로 센다, 2026-11-29 리뷰)
+    price = {**_sonar_price(100), 'unit': 'UNIT_WHOLE'}
+    client, value = _flight_client_and_value([
+        {'id': 'whole', 'price': price, 'pricingItems': [_sonar_item('whole', price, ['s1', 's2'])]},
+    ])
+    with client, pytest.raises(BaenggipyoError) as raised:
+        get_flight(client, value)
+    assert raised.value.code == 'PARSE_ERROR'
+    assert raised.value.details['reason'] == 'PRICE_UNREADABLE'
+
+
+def _sonar_poll(options: list[dict[str, object]] | None, *, completed: bool) -> dict[str, object]:
+    itinerary = None if options is None else {'id': 'X', 'pricingOptions': options}
+    return {'pollingCompleted': completed, 'bookingSessionId': 'b', 'itinerary': itinerary}
+
+
+def _sonar_option(agent_id: str, amount: int) -> dict[str, object]:
+    return {'id': agent_id, 'price': _sonar_price(amount), 'pricingItems': [_sonar_item(agent_id, _sonar_price(amount), ['s1', 's2'])]}
+
+
+def test_flight_keeps_sonar_fares_when_later_polls_are_null(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 받은 운임 뒤에 itinerary null 이 이어져도 그 항공권이 없다고 보지 않고, 완료 표시까지 묻되 받은 운임을 낸다 (review-checklist correctness-1)
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    sent: list[httpx.Request] = []
+    client, value = _flight_client_and_value(
+        [], sonar_requests=sent,
+        sonar_responses=[
+            _sonar_poll([_sonar_option('a', 200000)], completed=False),
+            _sonar_poll(None, completed=False), _sonar_poll(None, completed=False), _sonar_poll(None, completed=True),
+        ],
+    )
+    with client:
+        detail, _ = get_flight(client, value)
+    assert [(offer.seller, offer.total_price_krw) for offer in detail.offers] == [('a', 200000)]
+    assert len(sent) == 4
+
+
+def test_flight_keeps_sonar_fares_when_last_poll_has_empty_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    client, value = _flight_client_and_value(
+        [], sonar_responses=[_sonar_poll([_sonar_option('a', 200000)], completed=False), _sonar_poll([], completed=True)],
+    )
+    with client:
+        detail, _ = get_flight(client, value)
+    assert [(offer.seller, offer.total_price_krw) for offer in detail.offers] == [('a', 200000)]
+
+
+def test_flight_does_not_count_null_polls_after_itinerary_was_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 운임 목록이 비었어도 itinerary 를 받았으면 항공권은 있다. 뒤의 null 을 없는 항공권으로 세지 않고 가격 있는 운임이 올 때까지 묻는다
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    client, value = _flight_client_and_value(
+        [],
+        sonar_responses=[
+            _sonar_poll([], completed=False),
+            _sonar_poll(None, completed=False), _sonar_poll(None, completed=False), _sonar_poll(None, completed=False),
+            _sonar_poll([_sonar_option('a', 200000)], completed=True),
+        ],
+    )
+    with client:
+        detail, _ = get_flight(client, value)
+    assert [(offer.seller, offer.total_price_krw) for offer in detail.offers] == [('a', 200000)]
+
+
+@pytest.mark.parametrize(('last_session_id', 'expected'), [(None, 's'), ('s2', 's2')])
+def test_flight_sends_last_known_search_session_id_to_sonar(
+    monkeypatch: pytest.MonkeyPatch, last_session_id: str | None, expected: str,
+) -> None:
+    # 마지막 검색 폴링 응답이 sessionId 를 빠뜨려도 앞에서 받은 값으로, 새 값을 주면 그 값으로 판매처 가격을 묻는다
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    sent: list[httpx.Request] = []
+    last: dict[str, object] = {'status': 'complete'}
+    if last_session_id:
+        last['sessionId'] = last_session_id
+    client, value = _flight_client_and_value(
+        [_sonar_option('a', 200000)], sonar_requests=sent, radar_statuses=[{'status': 'incomplete', 'sessionId': 's'}, last],
+    )
+    with client:
+        get_flight(client, value)
+    assert json.loads(sent[0].content)['searchSessionId'] == expected

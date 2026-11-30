@@ -43,6 +43,10 @@ from baenggipyo.providers.skyscanner.api.request.common import (
     SkyscannerRadarWebUnifiedSearchPollV2RequestParameterModel,
     SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel,
 )
+from baenggipyo.providers.skyscanner.api.request.flight import (
+    SkyscannerSonarItineraryDetailsPollV3RequestPayloadModel,
+    SkyscannerSonarItineraryDetailsV3RequestPayloadModel,
+)
 from baenggipyo.providers.skyscanner.api.response.airport import (
     SkyscannerAutosuggestSearchSearchFlightV1ResponseModel,
 )
@@ -52,6 +56,10 @@ from baenggipyo.providers.skyscanner.api.response.calendar import (
 from baenggipyo.providers.skyscanner.api.response.common import (
     SkyscannerRadarWebUnifiedSearchPollV2ResponseModel,
     SkyscannerRadarWebUnifiedSearchV2ResponseModel,
+)
+from baenggipyo.providers.skyscanner.api.response.flight import (
+    SkyscannerSonarItineraryDetailsPollV3ResponseModel,
+    SkyscannerSonarItineraryDetailsV3ResponseModel,
 )
 
 from typing import ClassVar
@@ -87,11 +95,12 @@ class SkyscannerClient(BaseHTTPClient):
     """스카이스캐너 (skyscanner.co.kr) 웹 비공식 API 클라이언트.
 
     공식 파트너 API 는 API 키가 필요해 쓰지 않고, 웹 페이지가 로그인 없이 부르는 `/g/` 아래 엔드포인트를 쓴다:
-    자동완성, `radar` 검색(POST 후 `sessionId` 로 GET 폴링), `search-intent` 달력.
+    자동완성, `radar` 검색(POST 후 `sessionId` 로 GET 폴링), `search-intent` 달력, `sonar` 항공권 상세(판매처 운임, POST 후 `bookingSessionId` 로 POST 폴링).
 
     action id 는 `/g/` 를 버린 경로 세그먼트를 snake_case 로 잇고 버전을 끝으로 옮긴다
     (`/g/radar/api/v2/web-unified-search/` → `radar_web_unified_search_v2`, `api` 세그먼트는 버린다). 같은 경로의 폴링 GET 은
-    `radar_web_unified_search_poll_v2` 로 구분한다.
+    `radar_web_unified_search_poll_v2` 로 구분한다. sonar 는 `/g/sonar/v3/itinerary/details` → `sonar_itinerary_details_v3`, 폴링은 `/poll` 을 붙여
+    `sonar_itinerary_details_poll_v3` 다.
 
     검색 API 는 시장·로캘·통화를 `X-Skyscanner-Market`·`-Locale`·`-Currency` 헤더로 받는다 (KR·ko-KR·KRW).
     사이트에 PerimeterX 봇 차단이 있다. 차단은 403 + `{"reason": "blocked", "redirect_to": "/sttc/px/captcha-v2/…"}` 로 온다
@@ -122,6 +131,8 @@ class SkyscannerClient(BaseHTTPClient):
     radar_web_unified_search_v2_endpoint: ClassVar[str] = '/g/radar/api/v2/web-unified-search/'
     radar_web_unified_search_poll_v2_endpoint: ClassVar[str] = '/g/radar/api/v2/web-unified-search/{session_id}'
     search_intent_pricecalendar_v1_endpoint: ClassVar[str] = '/g/search-intent/v1/pricecalendar'
+    sonar_itinerary_details_v3_endpoint: ClassVar[str] = '/g/sonar/v3/itinerary/details'
+    sonar_itinerary_details_poll_v3_endpoint: ClassVar[str] = '/g/sonar/v3/itinerary/details/poll'
 
     source_name: ClassVar[str] = 'skyscanner'
     default_rate_limit: ClassVar[dict[str, object]] = {
@@ -224,6 +235,17 @@ class SkyscannerClient(BaseHTTPClient):
             'X-Skyscanner-Combined-Results-Rail': 'true',
             'X-Skyscanner-Consent-Adverts': 'false',
             'X-Skyscanner-Skip-Accommodation-Carhire': 'true',
+        }
+
+    @property
+    def sonar_header(self) -> dict[str, str]:
+        # 웹 상세(예약) 패널이 sonar 요청에 붙이는 헤더 (2026-11-27 웹 캡처). radar 의 `X-Skyscanner-ChannelId: website`·시장·통화 헤더는 붙이지 않는다
+        # (시장·통화·로캘은 본문 `userPreferences` 로 보낸다). 상세와 폴링이 같다
+        return {
+            'Grpc-Metadata-x-Skyscanner-ChannelId': 'banana',
+            'Grpc-Metadata-x-Skyscanner-ViewId': self.view_id,
+            'Grpc-Metadata-x-Skyscanner-DeviceDetection-IsMobile': 'false',
+            'Grpc-Metadata-x-Skyscanner-DeviceDetection-IsTablet': 'false',
         }
 
     @staticmethod
@@ -430,3 +452,83 @@ class SkyscannerClient(BaseHTTPClient):
         )
         raise_for_status(response=response)
         return SkyscannerSearchIntentPricecalendarV1ResponseModel.model_validate_json(response.content)
+
+    @skyscanner_retry
+    def run_request_sonar_itinerary_details_v3(
+        self,
+        payload: SkyscannerSonarItineraryDetailsV3RequestPayloadModel
+    ) -> SkyscannerSonarItineraryDetailsV3ResponseModel:
+        """Get one itinerary's seller fares (the web booking panel) via `POST /g/sonar/v3/itinerary/details`.
+
+        Same retry behaviour as `run_request_autosuggest_search_search_flight_v1` (조회 전용이라 POST 라도 재시도한다). 웹은 항공권을 누르면 이 API 로
+        그 항공권의 판매처 운임을 따로 받는다. radar 검색 응답의 `pricingOptions` 와 가격·판매처 수가 다를 수 있다 (2026-11-29 같은 때 실측:
+        인천↔나리타 왕복 한 건의 같은 판매처 가격이 radar 325,600 원, sonar 316,700 원). 로그인 없이 200 이다 (2026-11-29).
+        `pollingCompleted` 가 false 면 `run_request_sonar_itinerary_details_poll_v3` 로 이어 받는다 (그때까지 가격이 `UPDATE_STATUS_PENDING` 일 수 있다).
+        없는 항공권이면 `itinerary` 가 null 이다. 금액은 `{currencyCode, amount: '16630000', unit: 'UNIT_CENTI'}` 로 100분의 1 원 단위 문자열이다.
+
+        Args:
+            payload: 항공권 ID, 그 항공권을 찾은 radar 검색의 세션 ID·조건, 시장·통화·로캘.
+
+        Returns:
+            SkyscannerSonarItineraryDetailsV3ResponseModel: 판매처 운임과 폴링을 이을 `bookingSessionId`.
+        """
+        response = self._client.post(
+            url=self.sonar_itinerary_details_v3_endpoint,
+            json=payload.model_dump(by_alias=True, exclude_none=True),
+            headers=self.sonar_header
+        )
+        raise_for_status(response=response)
+        return SkyscannerSonarItineraryDetailsV3ResponseModel.model_validate_json(response.content)
+
+    @skyscanner_retry
+    async def arun_request_sonar_itinerary_details_v3(
+        self,
+        payload: SkyscannerSonarItineraryDetailsV3RequestPayloadModel
+    ) -> SkyscannerSonarItineraryDetailsV3ResponseModel:
+        """Async variant of `run_request_sonar_itinerary_details_v3`."""
+        response = await self._async_client.post(
+            url=self.sonar_itinerary_details_v3_endpoint,
+            json=payload.model_dump(by_alias=True, exclude_none=True),
+            headers=self.sonar_header
+        )
+        raise_for_status(response=response)
+        return SkyscannerSonarItineraryDetailsV3ResponseModel.model_validate_json(response.content)
+
+    @skyscanner_retry
+    def run_request_sonar_itinerary_details_poll_v3(
+        self,
+        payload: SkyscannerSonarItineraryDetailsPollV3RequestPayloadModel
+    ) -> SkyscannerSonarItineraryDetailsPollV3ResponseModel:
+        """Poll the seller fares of one itinerary via `POST /g/sonar/v3/itinerary/details/poll`.
+
+        Same retry behaviour as `run_request_autosuggest_search_search_flight_v1`. 상세 응답과 같은 모양을 준다. 한 번 부를 뿐 반복하지 않는다
+        (간격·상한은 service). 서버가 응답을 붙잡고 있다 주는 일이 있어 한 번이 8~17초 걸렸다 (2026-11-29 실측, 폴링 간격 2~3초).
+        `bookingSessionId` 는 세션 값이라 경로가 아니라 본문에 들어가고, 에러 메시지·출력에 내지 않는다.
+
+        Args:
+            payload: 항공권 ID, 상세 응답의 `bookingSessionId`.
+
+        Returns:
+            SkyscannerSonarItineraryDetailsPollV3ResponseModel: 그때까지의 판매처 운임과 완료 여부.
+        """
+        response = self._client.post(
+            url=self.sonar_itinerary_details_poll_v3_endpoint,
+            json=payload.model_dump(by_alias=True, exclude_none=True),
+            headers=self.sonar_header
+        )
+        raise_for_status(response=response)
+        return SkyscannerSonarItineraryDetailsPollV3ResponseModel.model_validate_json(response.content)
+
+    @skyscanner_retry
+    async def arun_request_sonar_itinerary_details_poll_v3(
+        self,
+        payload: SkyscannerSonarItineraryDetailsPollV3RequestPayloadModel
+    ) -> SkyscannerSonarItineraryDetailsPollV3ResponseModel:
+        """Async variant of `run_request_sonar_itinerary_details_poll_v3`."""
+        response = await self._async_client.post(
+            url=self.sonar_itinerary_details_poll_v3_endpoint,
+            json=payload.model_dump(by_alias=True, exclude_none=True),
+            headers=self.sonar_header
+        )
+        raise_for_status(response=response)
+        return SkyscannerSonarItineraryDetailsPollV3ResponseModel.model_validate_json(response.content)
