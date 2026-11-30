@@ -168,7 +168,8 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 | `Destination` | `explore` 의 `destinations[]` | `code`, `city`, `country`, `country_code`, `min_price_per_adult_krw`, `direct`, `departure_date`, `return_date` | 편도의 `return_date` |
 
 - **대표 가격**(`total_price_krw`, `price_per_adult_krw`)은 결제수단 조건이 없는 운임의 최저가다. 특정 카드·결제수단으로만 받는 가격은 대표 가격으로
-  쓰지 않고 소스 필드로 따로 준다 (2026-10-11 결정, 네이버).
+  쓰지 않고 소스 필드로 따로 준다 (2026-10-11 결정, 네이버). 예외: 스카이스캐너 `flight` 는 웹 상세 화면 맨 윗줄(원래 판매처 첫 운임)이라, 공동운항편을
+  다른 편명으로 파는 연결 운임이 더 싸면 `offers` 의 최저가보다 비쌀 수 있다 ([스카이스캐너 판매처 가격](providers/skyscanner.md#판매처-가격-sonar-상세)).
 - 총액과 1인 요금 중 소스가 하나만 주면 다른 하나를 나눗셈으로 만들지 않고 `null` 로 둔다. 승객 유형별 1인 운임을 모두 주면 인원을 곱해 더한 합은 쓴다.
 - 1인 가격 필드는 모두 이름에 `per_adult` 를 붙인다 (`price_per_adult_krw`, `min_price_per_adult_krw`, 네이버 `card_discount_price_per_adult_krw`).
   0.6 까지 뒤의 둘은 `min_price_krw`·`card_discount_price_krw` 라 에이전트가 1인 가격인지 총액인지 알 수 없었다.
@@ -207,7 +208,7 @@ baenggipyo 는 **찾기까지만** 한다. 예약을 대신하게 되는 정보�
 | 소스 | 판매 가능 조건 | 목록 | 상세 |
 | --- | --- | --- | --- |
 | 네이버 | 검색 결과의 운임 묶음(`fareMappings`)에 있음. 운임 상태값은 없다 | 응답에 있는 것만 낸다 | 다시 검색해도 없으면 `FareUnavailableError` (`reason`: `SEARCH_EXPIRED`·`NOT_IN_RESULTS`·`NO_ITINERARY`). 다시 묻는 검색이 시간 상한에 끊겨 못 찾았으면 매진으로 단정하지 않고 `SearchIncompleteError` (`UPSTREAM_ERROR`, `reason`: `SEARCH_INCOMPLETE`) |
-| 스카이스캐너 | 검색 결과(`itineraries.results`)에 있음. 판매처 운임은 가격 없음 표시(`unpricedType`)가 없는 것만 | 응답에 있는 것 중 가격을 준 판매처 운임이 하나라도 있는 것만 낸다 | `flight` 가 다시 검색해 끝났는데 없거나 가격을 준 판매처 운임이 없으면 `FareUnavailableError` (`reason`: `NOT_IN_RESULTS`). 검색이 시간 상한 안에 끝나지 않아 못 찾았으면 매진으로 단정하지 않고 `SearchIncompleteError` (`UPSTREAM_ERROR`, `reason`: `SEARCH_INCOMPLETE`), 폴링이 요청 제한에 걸려 멈춰 못 찾았으면 `RateLimitedError`, 응답에 세션 ID 나 진행 상태가 없어 멈춰 못 찾았으면 다시 불러도 같아 `PARSE_ERROR` |
+| 스카이스캐너 | 검색 결과(`itineraries.results`)에 있음. 판매처 운임은 가격 없음 표시(`unpricedType`)가 없는 것만 (`flight` 는 판매처 가격 조회(sonar) 응답의 운임) | 응답에 있는 것 중 가격을 준 판매처 운임이 하나라도 있는 것만 낸다 | `flight` 가 다시 검색해 끝났는데 없거나, sonar 가 완료 표시까지 끝났는데 가격을 준 판매처 운임이 없고 읽을 수 없는 운임도 없으면 `FareUnavailableError` (`reason`: `NOT_IN_RESULTS`). 검색이 시간 상한 안에 끝나지 않아 못 찾았거나, sonar 가 항공권 정보를 비운 응답만 이어 주거나 시간 상한에 멈춰 모르면 매진으로 단정하지 않고 `SearchIncompleteError` (`UPSTREAM_ERROR`, `reason`: `SEARCH_INCOMPLETE`), 폴링이 요청 제한에 걸려 멈춰 못 찾았으면 `RateLimitedError`, 응답에 세션 ID 나 진행 상태가 없어 멈춰 못 찾았거나 가격 있는 운임 없이 sonar 금액을 원 단위로 읽을 수 없는 운임이 섞였으면 (`reason: PRICE_UNREADABLE`) 다시 불러도 같아 `PARSE_ERROR` |
 
 검색 세션이 만료돼 ID 로 상세를 볼 수 없으면 `FareUnavailableError(reason='SEARCH_EXPIRED')` 로 내고, hint 로 다시
 검색하게 한다.
