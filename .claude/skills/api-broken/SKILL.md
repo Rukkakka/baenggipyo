@@ -12,10 +12,10 @@ effort: high
 - `api-blocked`: 같은 묶음을 사흘 연속 확인하지 못했다 (봇 차단·요청 제한). **고장이 아니다.**
 
 1. **이슈 읽기.** `gh issue view <번호> --comments` (번호가 없으면 `gh issue list --label api-broken --state open` 으로 찾고, 없으면 `--label api-blocked` 로 찾는다). 가장 최근 본문·댓글의 표에서 고장 난(또는 확인 못 한) 소스·명령과 사유를 뽑는다.
-2. **`api-blocked` 이면 여기서 따로 본다.** 감시 러너에서만 막히는지 로컬에서 그 명령을 표에 나온 그대로 한 번 불러 본다 (스카이스캐너는 `.venv/bin/baenggipyo limits` 로 남은 요청 수를 확인한 뒤).
+2. **`api-blocked` 이면 여기서 따로 본다.** 감시 러너에서만 막히는지 로컬에서 그 명령을 표에 나온 그대로 한 번 불러 본다 (스카이스캐너는 [실제 조회 전 `limits` 로 쿨다운 확인](../../../docs/development/agents.md#검증-분담) 뒤).
    - 로컬이 정상이면 코드 문제가 아니라 감시 러너가 막힌 것이라고 보고하고 멈춘다. 그 묶음을 덜 자주 돌릴지는 README "매일 API 감시" 대로 사용자와 정한다.
    - 로컬도 막히면 차단·요청 제한 상태만 알리고, 같은 시험을 거듭하지 않는다.
-3. **재현** (`api-broken`). 고장 난 명령을 표에 나온 그대로 `.venv/bin/baenggipyo ...` 로 부른다. 요청은 최소로 한다 (스카이스캐너는 `limits` 의 남은 수 안에서). 결과를 판정 사유와 견준다.
+3. **재현** (`api-broken`). 고장 난 명령을 표에 나온 그대로 `.venv/bin/baenggipyo ...` 로 부른다. 요청은 최소로 한다 (스카이스캐너는 [실제 조회 전 `limits` 로 쿨다운 확인](../../../docs/development/agents.md#검증-분담)). 결과를 판정 사유와 견준다.
    - 지금은 정상이면 그날만 난 장애일 수 있다. 재현 결과와 함께 보고하고 멈춘다.
    - `RATE_LIMITED`·`NETWORK_ERROR`, 또는 첫 화면이 접속을 막은 `UPSTREAM_ERROR`(`blocked: true`)면 고장이 아니라 확인 못 함이다. 요청 제한이 풀린 뒤 다시 본다.
 4. **원인 찾기.** 그 소스 가이드(`docs/development/providers/<소스>.md`) "API 변경 시 점검" 의 순서대로 보고, 코드는 client → request → response → service → CLI 순으로 본다. 받은 원본 응답을 저장해 응답 형식이 바뀌었는지, 엔드포인트·헤더가 바뀌었는지, 코드 버그인지 가른다.

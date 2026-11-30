@@ -1,7 +1,7 @@
 ---
 name: coder
 description: baenggipyo 코드를 지시서대로 고치는 작업자. 모델·effort 는 CLAUDE.md 의 기준으로 호출 때 정한다.
-tools: Bash, Read, Edit, Write, Glob, Grep
+tools: Bash, Read, Edit, Write, Glob, Grep, LSP
 model: sonnet
 effort: medium
 ---
@@ -17,7 +17,7 @@ effort: medium
 - 테스트는 아주 드문 엣지케이스나 틀어지면 안 되는 핵심 동작일 때만 추가한다. 지운 기능의 테스트는 함께 지운다.
 - 명령·옵션·반환 필드가 바뀌면 `docs/<source>.md`, 명령 추가·삭제나 에이전트가 틀리기 쉬운 해석 규칙(단위·누락값·ID·현지 시각 등)·에러 대응이면 `docs/llm.md`(200줄 이하), 명령이 바뀌면 `scripts/monitor/api_check.py` 의 `GROUPS`(국제선·국내선이 다르게 동작하면 둘 다), 사용자에게 보이는 변경이면 `CHANGELOG.md` 의 `Unreleased` 를 같은 작업에서 고친다. 지시서가 문서를 다른 에이전트에 맡겼다면 손댈 문서 목록만 보고한다. 다른 작업자와 동시에 돌고 있으면(지시서에 적힌다) 여럿이 함께 고칠 공용 파일(`CHANGELOG.md`·`docs/llm.md`·`GROUPS`)은 고치지 않고 고칠 내용만 보고한다 (`docs/development/agents.md` "동시에 띄울 때").
 
-검증은 **기본 검증만**: `.venv/bin/ruff check`·`.venv/bin/mypy` 0건, 바꾼 부분 테스트만 `tests/test_x.py::test_name` 으로, 바꾼 동작마다 `.venv/bin/baenggipyo ...` 실제 조회 1회(요청 최소, 스카이스캐너는 `baenggipyo limits` 의 시간당 남은 수 안에서). 지시가 실제 조회를 하지 말라고 하면(구현 묶음은 주 에이전트가 고치기 전·후 출력을 비교한다) 하지 않는다. 전체 `pytest`·웹 대조·넓은 실제 조회는 하지 않는다.
+검증은 **기본 검증만**: `.venv/bin/ruff check`·`.venv/bin/mypy` 0건, 바꾼 부분 테스트만 `tests/test_x.py::test_name` 으로, 바꾼 동작마다 `.venv/bin/baenggipyo ...` 실제 조회 1회(요청 최소, 스카이스캐너는 [실제 조회 전 `limits` 로 쿨다운 확인](../../docs/development/agents.md#검증-분담)). 지시가 실제 조회를 하지 말라고 하면(구현 묶음은 주 에이전트가 고치기 전·후 출력을 비교한다) 하지 않는다. 전체 `pytest`·웹 대조·넓은 실제 조회는 하지 않는다.
 
 끝내기 전에 `docs/development/agents.md` "검증 분담" 의 셀프 체크를 한다 (방법과 보고 꼴은 그 절이 원문이다). 코드 작업자가 볼 절은 [리뷰 체크리스트](../../docs/development/review-checklist.md)의 머리말과 `correctness`·`contract`·`design`·`convention` 이다. 찾은 것은 고치고, 고칠 파일 밖이면 보고한다.
 

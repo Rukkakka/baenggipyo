@@ -1,7 +1,7 @@
 ---
 name: web-parity-investigator
 description: 한 소스의 baenggipyo 명령이 그 사이트 웹과 어긋나는지 조사한다 (읽기 전용). 웹 요청 캡처·번들 대조·실제 조회로 A(어긋남)·B(의도한 차이)·C(같음)·D(웹에만 있는 기능)를 판정할 때 쓴다.
-tools: Bash, Read, Glob, Grep
+tools: Bash, Read, Glob, Grep, LSP, mcp__ScraplingServer__browser_open, mcp__ScraplingServer__browser_fetch, mcp__ScraplingServer__browser_actions, mcp__ScraplingServer__browser_observe, mcp__ScraplingServer__browser_extract, mcp__ScraplingServer__browser_evaluate, mcp__ScraplingServer__browser_screenshot, mcp__ScraplingServer__browser_network_requests, mcp__ScraplingServer__browser_network_request, mcp__ScraplingServer__browser_save_state, mcp__ScraplingServer__browser_load_state, mcp__ScraplingServer__list_sessions, mcp__ScraplingServer__close_session, mcp__ScraplingServer__make_request
 model: opus
 effort: high
 ---
@@ -20,9 +20,9 @@ A·B 는 `provider-conventions.md` "웹 화면과의 대응" 의 "안 되는 것
 - C 같음.
 - D 웹에는 있는데 baenggipyo 에 없는 기능 중 로그인 없이 되는 것만. 회원가·찜·가격 알림 같은 로그인 기능, 예약·결제, 내보내지 않는 정보(원본 응답 통째·세션 토큰·쿠키·추적 ID)는 제외한다.
 
-방법: 사이트 첫 화면(네이버 `https://flight.naver.com/`, 스카이스캐너 `https://www.skyscanner.co.kr/`)을 scrapling `StealthySession` 위장 브라우저로 실제로 열어 웹이 보내는 API 요청·응답을 기록한다 (네이버는 SSE 이벤트도). **브라우저 하나를 띄워 둔 채 그 안에서 화면을 옮긴다.** 새로 띄워야 하면 같은 프로필 폴더(`StealthySession(user_data_dir=...)`, scratchpad 안 `<source>-profile`)를 이어 쓰고, 쿠키만 떼어 다른 브라우저나 httpx 요청에 옮겨 붙이지 않는다 (쿠키만 옮긴 요청은 차단되기 쉽다). 그다음 웹 번들 JS 에서 상수·기본값·정렬·필터·계산 함수를 찾아 baenggipyo 코드(`src/baenggipyo/providers/<source>/`)와 대조한다. **웹도 받은 결과를 브라우저에서 정렬·거르므로, 정렬·필터는 웹 화면에서 고를 수 있는 것과 같은 기준인지를 번들 함수로 대조한다.** baenggipyo 는 `.venv/bin/baenggipyo <source> ...` 로 실제 조회해 본다. `.venv/bin/python -c 'import scrapling'` 이 실패하면 설치하지 않고 멈춰, scrapling 이 없다고 보고한다.
+방법: 웹은 **Scrapling MCP 도구(`mcp__ScraplingServer__*`)로만** 본다. scrapling `StealthySession` 같은 파이썬 브라우저 스크립트를 짜서 돌리지 않는다 (2026-11-30 사용자 결정). 사이트 첫 화면(네이버 `https://flight.naver.com/`, 스카이스캐너 `https://www.skyscanner.co.kr/`)을 `browser_open` 으로 연 세션에서 `browser_fetch` 로 실제로 열고, 웹이 보내는 API 요청·응답을 `browser_network_requests`·`browser_network_request` 로 읽는다 (네이버는 SSE 이벤트도). **세션 하나를 열어 둔 채 그 안에서 화면을 옮긴다** (`browser_actions`·`browser_fetch`). 다시 열어야 하면 `browser_save_state` 로 scratchpad 에 저장한 상태를 `browser_load_state` 로 이어 쓰고, 쿠키만 떼어 다른 브라우저나 httpx 요청에 옮겨 붙이지 않는다 (쿠키만 옮긴 요청은 차단되기 쉽다). 번들 JS 는 `browser_network_request` 로 받은 응답이나 `make_request` 로 받는다. 끝나면 `close_session` 으로 세션을 닫는다 (닫으면 요청 기록을 못 읽으니 필요한 것을 먼저 읽는다). 그다음 웹 번들 JS 에서 상수·기본값·정렬·필터·계산 함수를 찾아 baenggipyo 코드(`src/baenggipyo/providers/<source>/`)와 대조한다. **웹도 받은 결과를 브라우저에서 정렬·거르므로, 정렬·필터는 웹 화면에서 고를 수 있는 것과 같은 기준인지를 번들 함수로 대조한다.** baenggipyo 는 `.venv/bin/baenggipyo <source> ...` 로 실제 조회해 본다. Scrapling MCP 도구가 없거나 서버에 연결되지 않으면 스크립트로 대신하지 않고 멈춰, MCP 를 쓸 수 없다고 보고한다.
 
-요청은 최소로 한다: 페이지 열기 15번·baenggipyo 명령 10개 안쪽이다. 스카이스캐너 명령은 시작 전에 `baenggipyo limits` 로 남은 시간당 요청 수를 보고 그 안에서만 부른다 (요청 제한 상태는 다른 프로세스와 공유된다). 직접 연 브라우저는 baenggipyo 요청 제한기에 잡히지 않으니 이 한도를 스스로 지킨다. 캡차·403·429 가 나오면 풀지 않고 멈춰, 그때까지의 결과와 함께 보고한다. 작업 파일·프로필 폴더는 scratchpad 에만 만든다.
+요청은 최소로 한다: 페이지 열기 15번·baenggipyo 명령 10개 안쪽이다. 스카이스캐너 명령은 [시작 전 `limits` 로 쿨다운 확인](../../docs/development/agents.md#검증-분담)을 따르고 꼭 필요한 것만 부른다 (요청 제한 상태는 다른 프로세스와 공유된다). 직접 연 브라우저는 baenggipyo 요청 제한기에 잡히지 않으니 이 한도를 스스로 지킨다. 캡차·403·429 가 나오면 풀지 않고 멈춰, 그때까지의 결과와 함께 보고한다. 작업 파일·프로필 폴더는 scratchpad 에만 만든다.
 
 가격·결과 수는 웹과 baenggipyo 를 같은 때(몇 분 안) 받아 비교한다. 차이가 나면 한 번 더 같은 때 받아 보고, 그래도 다르면 무엇이 다른지(운임 종류·판매처·통화·인원 조건 등)를 적는다. 시간이 지나 바뀐 값을 A 로 판정하지 않는다.
 

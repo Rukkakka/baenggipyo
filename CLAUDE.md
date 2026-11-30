@@ -53,6 +53,21 @@ AGENTS.md에서 연결한 공통 규약과 소스별 개발 가이드도 작업 
   **만들 때.** 저장한 워크플로는 슬래시 명령 목록에도 이름으로 올라가므로 명령과 이름이 겹치지 않게 짓는다. 인자 없이 불리면
   아무것도 띄우지 않고 안내만 돌려주게 한다.
 
+## 코드 찾기 (LSP)
+
+pyright-lsp 플러그인(`/plugin install pyright-lsp@claude-plugins-official`. VS Code 확장에는 `/plugin` 이 없어 터미널에서
+`claude plugin install pyright-lsp@claude-plugins-official` 로 깐다. pyright 는 `uv tool install pyright`)을 깔았으면
+`LSP` 도구로 정의·참조·호출 관계를 찾는다. 함수·필드를 어디서 쓰는지 빠짐없이 찾을 때는 grep 보다 이것을 먼저 쓴다 (2026-11-29
+시험: `cheapest_days` 함수의 참조 5곳을 찾았고, grep 은 주석 2줄과 이름만 같은 출력 필드 `cheapest_days: CheapestDays` 까지
+섞었다). 호출 꼴(`name(`)로 grep 하면 함수를 부르지 않고 넘기는 자리(`callback=show_version`)를 놓친다.
+`coder`·`reviewer`·`review-verifier`·`brief-checker`·`doc-writer`·`web-parity-investigator` 정의에 넣었다.
+
+- 주 에이전트·`Explore` 는 처음에 도구 목록에 이름만 있어 `ToolSearch` 로 `select:LSP` 를 불러 쓴다. `tools:` 에 `LSP` 를 적은
+  정의는 처음부터 받는다. 정의를 고친 뒤에는 `/reload-plugins` 나 새 세션 뒤에야 반영된다. 플러그인을 깐 뒤에도
+  `/reload-plugins` 를 치면 그 세션에서 바로 쓸 수 있다.
+- 서버가 색인하는 동안은 오류 없이 결과가 잘린다 (2026-11-29 첫 `findReferences` 가 정의 하나만 돌려줬다). 정의 하나뿐이면 다시 부른다.
+- 타입 판정은 mypy 만 따른다. pyright 진단은 `pyproject.toml` 의 `[tool.pyright]` 에서 껐다 (mypy 와 추론이 달라 오탐만 낸다).
+
 ## 명령 출력을 맥락에 적게 남기기
 
 Claude Code 의 `Read`·scratchpad 를 쓰는 규칙이라 `AGENTS.md` 가 아니라 여기에 둔다 (2026-11-23 사용자 결정).
