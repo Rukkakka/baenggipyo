@@ -45,8 +45,10 @@ from baenggipyo.providers.naver.api.request.explore import (
 )
 from baenggipyo.providers.naver.api.request.flight import (
     BOOKING_OPTIONS_QUERY,
+    PRICE_TRANSPARENCY_QUERY,
     NaverBookingOptionsRequestPayloadModel,
     NaverFlightInternationalSearchFlightsRequestPayloadModel,
+    NaverPriceTransparencyRequestPayloadModel,
 )
 from baenggipyo.providers.naver.api.response.airport import (
     NaverAutocompleteLocationsResponseModel,
@@ -67,6 +69,7 @@ from baenggipyo.providers.naver.api.response.explore import (
 from baenggipyo.providers.naver.api.response.flight import (
     NaverBookingOptionsResponseModel,
     NaverFlightInternationalSearchFlightsResponseModel,
+    NaverPriceTransparencyResponseModel,
 )
 from baenggipyo.providers.naver.api.stream import (
     alast_event,
@@ -134,7 +137,7 @@ class NaverClient(BaseHTTPClient):
     필요한 필드만 남겨 쓴다 (`api/request/`). GraphQL 실패는 HTTP 200 의 `errors` 로 오며 여기서 판정하지 않는다.
 
     action id 는 GraphQL 루트 필드 이름을 snake_case 로 쓴다 (`autocompleteLocations` → `autocomplete_locations`,
-    사이트 오퍼레이션 이름이 `getOtaList` 인 `bookingOptions` → `booking_options`). REST 는 경로 세그먼트를 잇는다.
+    사이트 오퍼레이션 이름이 `getOtaList` 인 `bookingOptions` → `booking_options`, `getPriceTransparency` 인 `priceTransparency` → `price_transparency`). REST 는 경로 세그먼트를 잇는다.
 
     브라우저 `User-Agent` 와 `Accept-Language` 가 둘 다 없으면 모든 요청이 본문 없는 500 이다 (2026-10-11 실측). 브라우저가 늘 붙인다.
 
@@ -427,6 +430,32 @@ class NaverClient(BaseHTTPClient):
     ) -> NaverBookingOptionsResponseModel:
         """Async variant of `run_request_booking_options`."""
         return await self._agraphql('getOtaList', BOOKING_OPTIONS_QUERY, payload, NaverBookingOptionsResponseModel)
+
+    @naver_retry
+    def run_request_price_transparency(
+        self,
+        payload: NaverPriceTransparencyRequestPayloadModel
+    ) -> NaverPriceTransparencyResponseModel:
+        """Get the fare conditions (baggage, refund, change) of one seller via `POST /graphql` (`getPriceTransparency` → `priceTransparency`).
+
+        Same retry behaviour as `run_request_flight_international_search_flights`. 판매처 하나마다 한 번 묻는다. 운임의 `priceTransparencyUrl` 이
+        비어 있으면(새 검색 응답) 웹도 묻지 않으니 부르지 않는다. GraphQL 실패는 HTTP 200 의 `errors` 로 오며 여기서 판정하지 않는다.
+
+        Args:
+            payload: 판매처 코드와 검색 캐시 조회 운임의 운임 조건 주소·서명.
+
+        Returns:
+            NaverPriceTransparencyResponseModel: 운임 조건 요약(`tag`)과 상세규정(`detail`) 또는 `errors`.
+        """
+        return self._graphql('getPriceTransparency', PRICE_TRANSPARENCY_QUERY, payload, NaverPriceTransparencyResponseModel)
+
+    @naver_retry
+    async def arun_request_price_transparency(
+        self,
+        payload: NaverPriceTransparencyRequestPayloadModel
+    ) -> NaverPriceTransparencyResponseModel:
+        """Async variant of `run_request_price_transparency`."""
+        return await self._agraphql('getPriceTransparency', PRICE_TRANSPARENCY_QUERY, payload, NaverPriceTransparencyResponseModel)
 
     @naver_retry
     def run_request_booking_partners(

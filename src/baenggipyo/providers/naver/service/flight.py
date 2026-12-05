@@ -1,8 +1,13 @@
 """항공권 검색과 판매처별 가격 (`search flights`, `flight`)."""
 
+import logging
 import re
 from collections.abc import Callable
 
+from httpx import (
+    HTTPStatusError,
+    TransportError,
+)
 from pydantic import Field
 
 from baenggipyo.core.errors import (
@@ -18,6 +23,7 @@ from baenggipyo.core.flight import (
     compact_datetime,
     seconds_to_minutes,
 )
+from baenggipyo.core.ratelimit import RateLimitedError
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.api.request.common import (
@@ -30,6 +36,7 @@ from baenggipyo.providers.naver.api.request.flight import (
     NaverBookingSearchParamsModel,
     NaverFlightInternationalSearchFlightsRequestPayloadModel,
     NaverOtaFareModel,
+    NaverPriceTransparencyRequestPayloadModel,
     NaverSearchItineraryModel,
 )
 from baenggipyo.providers.naver.api.response.flight import (
@@ -38,7 +45,10 @@ from baenggipyo.providers.naver.api.response.flight import (
     NaverFlightInternationalSearchFlightsResponseModel,
     NaverItineraryModel,
     NaverPassengerFareModel,
+    NaverPriceTransparencyModel,
     NaverSearchStatusModel,
+    NaverTransparencyBaggageModel,
+    NaverTransparencyPolicyModel,
 )
 from baenggipyo.providers.naver.service.common import (
     CABIN_BY_SEAT_CLASS,
@@ -50,9 +60,11 @@ from baenggipyo.providers.naver.service.common import (
     MAX_LIMIT,
     MAX_OFFER_LIMIT,
     PRICE_SORT_FETCH_FACTOR,
+    REFUND_MARK_MISSING_NOTE,
     SEAT_CLASS_BY_CABIN,
     SORT_BY_LABEL,
     TRIP_CODE_BY_TYPE,
+    NaverFareRules,
     NaverFlightConditions,
     NaverFlightSearchResult,
     NaverFlightSort,
@@ -69,9 +81,10 @@ from baenggipyo.providers.naver.service.common import (
     partner_names,
     price_sort_key,
     results_url,
+    same_day_free_cancel,
     seller_type_of,
     trip_type_of,
-    unwrap_graphql,
+    unwrap_ota_list,
 )
 
 from typing import (
@@ -80,9 +93,17 @@ from typing import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+# 운임 조건 조회가 성공 없이 이만큼 연달아 실패하면(5xx·400·GraphQL 에러) 서버가 계속 거절하는 것이라 남은 조회를 멈춘다
+MAX_FARE_RULE_FAILURES_IN_A_ROW: int = 3
+
+
+# 웹은 CHARGE·PARTIAL(일부 유료) 모두 "위탁수하물 불포함" 으로 보여 준다. UNKNOWN 은 모른다
 BAGGAGE_BY_FEE_TYPE: dict[str, bool] = {
     'FREE': True,
     'CHARGE': False,
+    'PARTIAL': False,
 }
 
 
@@ -394,6 +415,20 @@ def _search_payload(
     )
 
 
+def _returns_to_other_airport(itinerary: NaverItinerary) -> bool:
+    """왕복에서 갈 때 내린 공항과 오는 편 출발 공항이 다르거나, 처음 떠난 공항과 오는 편 도착 공항이 다른지. 비교할 값이 없으면 그 비교는 세지 않는다."""
+    if itinerary.trip_type != '왕복' or len(itinerary.journeys) != 2:
+        return False
+    outbound, inbound = itinerary.journeys
+    return any(
+        first and second and first != second
+        for first, second in (
+            (outbound.arrival_airport, inbound.departure_airport),
+            (outbound.departure_airport, inbound.arrival_airport),
+        )
+    )
+
+
 def _search_note(status: NaverSearchStatusModel | None) -> list[str]:
     if status is None:
         return []
@@ -474,6 +509,13 @@ def search_flights(
         )
     elif reached or cut:
         notes.append(f'조건에 맞는 항공권이 더 있을 수 있습니다. 정렬 순서 앞의 {limit}개만 보여 줍니다 (--limit 최대 {MAX_LIMIT})')
+    open_jaw = sum(1 for itinerary in results if _returns_to_other_airport(itinerary))
+    if open_jaw:
+        # 서버에는 isSameDepArrAirport 를 보내지 않아 서버 기본(false)대로 갈 때 내린 공항과 다른 공항에서 돌아오는 항공권도 온다. 웹은 기본으로 뺀다
+        notes.append(
+            f'갈 때 내린 공항과 다른 공항에서 돌아오거나 다른 공항으로 돌아오는 항공권 {open_jaw}개가 섞여 있습니다 (네이버 웹은 기본으로 빼고 보여 줍니다). '
+            'journeys 의 공항 코드를 확인하세요'
+        )
     if not results:
         # 빈 목록만 오면 왜 없는지 몰라 헤맨다. 이유는 응답으로 가릴 수 없다: 2026-11-05 인천↔호놀룰루 2027-02 --airline OZ 는 비즈니스석이 세 번
         # 모두 0건, 일반석은 처음 0건(검색 완료로 옴)이다가 25분 뒤 두 번 모두 판매처 1곳의 3건이었다
@@ -515,10 +557,10 @@ def get_flight(
     url_limit: int | None = None,
     card_benefit: bool = False,
 ) -> tuple[NaverItineraryDetail, list[str]]:
-    """항공권 하나의 판매처별 가격과 예약 링크 (검색 캐시 조회 1회 + 판매처 1회. 캐시가 만료됐으면 검색 1회 더).
+    """항공권 하나의 판매처별 가격과 예약 링크 (검색 캐시 조회 1회 + 판매처 1회 + 출력할 판매처마다 운임 조건 1회. 캐시가 만료됐으면 검색 1회 더).
 
     판매처 운임은 네이버가 주는 순서로 `offer_limit` 개를 내되 대표 가격 운임과 가장 싼 운임은 늘 넣는다 (`_shown_offers`). `url_limit` 을 주면 가장 싼(결제수단 조건 없는 운임 먼저) 그만큼
-    운임에만 예약 링크를 붙인다. `card_benefit` 이 꺼져 있으면(웹 상세 기본 화면 '성인/모든 결제수단') 모든 결제수단 운임만 나온다.
+    운임에만 예약 링크를 붙인다. 낸 판매처 운임에는 웹처럼 판매처가 알린 운임 조건(`fare_rules`)을 붙인다 (`_with_fare_rules`). `card_benefit` 이 꺼져 있으면(웹 상세 기본 화면 '성인/모든 결제수단') 모든 결제수단 운임만 나온다.
 
     Returns:
         tuple[NaverItineraryDetail, list[str]]: 항공권과 판매처 목록, 결과에 붙일 안내.
@@ -565,7 +607,7 @@ def get_flight(
     if fields is None:
         raise FareUnavailableError('naver', value, reason='NO_ITINERARY')
     offers, offer_keys, shown_fares, sellers, ad_sellers, unbookable = _offers(
-        client, mapping, status, legs=legs, conditions=conditions, journeys=[itineraries[i] for i in journey_ids]
+        client, mapping, status, legs=legs, conditions=conditions, journeys=[itineraries[i] for i in journey_ids], notes=notes
     )
     # 대표 가격은 offers 의 실시간 운임으로 정한다. 광고 운임(실시간이 아님)이나 판매처 조회에 넘기지 못한 운임이 가장 싸면, 검색 운임
     # 전체로 정한 가격은 그 값에 살 수 있는지 모른다
@@ -585,7 +627,13 @@ def get_flight(
     general_row = next(
         (i for i, key in enumerate(offer_keys) if general is not None and not offers[i].ad and key == (general.partner_code, general.fare_type)), None
     )
-    shown = _shown_offers(offers, offer_limit, url_limit, general_row)
+    picked = _shown_offers(offers, offer_limit, url_limit, general_row)
+    fare_by_key = _fare_by_key(mapping)
+    shown, rules_notes = _with_fare_rules(client, [(offer, fare_by_key.get(offer_keys[i])) for i, offer in picked])
+    # 대표 운임 줄에 운임 조건이 붙었으면 맨 위 baggage_included 도 그 줄 값으로 맞춘다 (웹 상세는 운임 조건이 있으면 줄의 위탁 수하물 태그를 그 값으로 그린다)
+    for (i, _), row in zip(picked, shown):
+        if i == general_row and row.fare_rules is not None:
+            price_fields['baggage_included'] = row.baggage_included
     if len(offers) > offer_limit:
         # 판매처 수와 운임 수를 함께 쓴다. 운임 수만 쓰면 seller_count 와 다른 수(판매처 23곳, 운임 133개)라 둘을 섞어 말하기 쉽다
         notes.append(
@@ -595,6 +643,7 @@ def get_flight(
     if url_limit and any(offer.url_omitted for offer in shown):
         # 뺀 링크는 키가 없어 출력 규약대로 읽으면 '해당 없음' 이다. 알리지 않으면 나머지 판매처엔 예약 링크가 없다고 여기기 쉽다
         notes.append(f'예약 링크(url)는 가장 싼 운임(결제수단 조건 없는 운임 먼저) {url_limit}개에만 붙였습니다. 다른 판매처는 맨 위 url(원 사이트)에서 고르거나 --offer-urls 를 늘려 다시 부르세요')
+    notes += rules_notes
     # seller_count 는 offers 에 낸 판매처 수다(광고 운임 판매처 포함, search flights 와 같은 셈). 판매처마다 운임(A01·카드)이 여럿이라 offers 행 수와
     # 다르다 (ZE605 판매처 19곳 운임 116개)
     detail = NaverItineraryDetail.model_validate({
@@ -607,7 +656,12 @@ def get_flight(
     return detail, notes
 
 
-def _shown_offers(offers: list[NaverOffer], offer_limit: int, url_limit: int | None, general_row: int | None = None) -> list[NaverOffer]:
+def _fare_by_key(mapping: NaverFareMappingModel) -> dict[tuple[str, str], NaverFareModel]:
+    """검색 운임을 (판매처 코드, 운임 종류) 로 찾는 표. 판매처 조회의 판매처 운임과 이어 붙일 때 쓴다."""
+    return {(fare.partner_code, fare.fare_type): fare for fare in mapping.fares}
+
+
+def _shown_offers(offers: list[NaverOffer], offer_limit: int, url_limit: int | None, general_row: int | None = None) -> list[tuple[int, NaverOffer]]:
     """네이버 순서의 앞 `offer_limit` 개를 고르되 대표 가격 운임과 가장 싼 운임은 늘 넣고, 예약 링크는 고른 운임 중 가장 싼 `url_limit` 개에만 남긴다.
 
     웹은 판매처 목록을 받은 순서(항공사 공식 판매처가 맨 위)로 보여 주지만, 앞에서만 자르면 대표 가격 운임이나 가장 싼 운임이 빠질 수 있다.
@@ -616,6 +670,9 @@ def _shown_offers(offers: list[NaverOffer], offer_limit: int, url_limit: int | N
     1인 최저)과 가장 싼 운임이 다를 수 있다. 앞 `offer_limit` 개에 없는 운임은 뒤에서부터 빼고 넣는다 (순서는 서버 순서를 지키고, 자리가 하나뿐이면
     대표 가격 운임을 넣는다). 링크는 고른 운임 중 광고 운임을 맨 뒤, 결제수단 조건 운임을 그 앞에 두고 싼 순(같으면 서버 순서)으로 `url_limit` 개에만
     남긴다. 링크 개수 0 이면 모두 빼고, None 이면 모두 남긴다.
+
+    Returns:
+        list[tuple[int, NaverOffer]]: 고른 운임과 그 운임의 `offers` 안 순번 (판매처 운임 조건 조회가 어느 검색 운임인지 찾는 데 쓴다).
     """
     indices = list(range(min(offer_limit, len(offers))))
     live = [i for i, offer in enumerate(offers) if not offer.ad]
@@ -631,9 +688,9 @@ def _shown_offers(offers: list[NaverOffer], offer_limit: int, url_limit: int | N
         indices = sorted(rest + pinned)
     picked = [offers[i] for i in indices]
     if url_limit is None:
-        return picked
+        return list(zip(indices, picked))
     keep = set(sorted(range(len(picked)), key=lambda i: (bool(picked[i].ad), picked[i].payment_condition is not None, *price_sort_key(picked[i].total_price_krw), i))[:url_limit])
-    return [offer if i in keep else offer.model_copy(update={'url_omitted': True}) for i, offer in enumerate(picked)]
+    return [(index, offer if i in keep else offer.model_copy(update={'url_omitted': True})) for i, (index, offer) in enumerate(zip(indices, picked))]
 
 
 def _offers(
@@ -644,6 +701,7 @@ def _offers(
     legs: list[NaverLeg],
     conditions: NaverFlightConditions,
     journeys: list[NaverItineraryModel],
+    notes: list[str],
 ) -> tuple[list[NaverOffer], list[tuple[str, str]], list[NaverFareModel], dict[str, str | None], int, int]:
     """판매처별 가격 (getOtaList). 실시간이 아닌 판매처(`active.realtime` false)는 웹처럼 함께 내되 `ad` 를 붙인다 (웹은 광고 칸에 보여 준다).
 
@@ -652,6 +710,8 @@ def _offers(
             (판매처 코드, 운임 종류), 실시간 운임의 검색 운임(대표 가격을 정할 때 쓴다),
             낸 판매처 코드 → 이름, 광고 운임을 낸 판매처 수, 예약 URL·승객 합계가 없어 판매처 조회에 넘기지 못한 운임 수.
             판매처는 이름이 아니라 코드로 센다.
+
+    결제당일 무료취소 표시(`refundPolicy`) 칸만 에러가 나면 판매처 목록은 그대로 쓰고 `notes` 에 알림을 더한다.
 
     Raises:
         BaenggipyoError: 판매처 목록(`bookingOptions`)이 빠졌거나 운임을 넘겼는데 판매처가 하나도 없을 때 (`UPSTREAM_ERROR`).
@@ -697,10 +757,12 @@ def _offers(
         )
     response = client.run_request_booking_options(payload)
     # 판매처 목록이 빠진 응답을 빈 offers 로 내면 파는 곳이 없다고 읽힌다. 국내선 판매처 조회처럼 에러로 낸다
-    options = unwrap_graphql(response, response.data.booking_options if response.data else None, '판매처')
+    options, refund_missing = unwrap_ota_list(response, response.data.booking_options if response.data else None, '판매처')
+    if refund_missing:
+        notes.append(REFUND_MARK_MISSING_NOTE)
     if not options.ota_list:
         raise no_sellers_error(len(ota_fares), '판매처 조회')
-    fare_by_key = {(fare.partner_code, fare.fare_type): fare for fare in mapping.fares}
+    fare_by_key = _fare_by_key(mapping)
     keyed: list[tuple[NaverOffer, tuple[str, str]]] = []
     shown_fares: list[NaverFareModel] = []
     sellers: dict[str, str | None] = {}
@@ -726,6 +788,7 @@ def _offers(
             payment_condition=(info.category or None) if info else None,
             baggage_included=_baggage(fare),
             ad=True if ad else None,
+            same_day_free_cancel=same_day_free_cancel(ota, eligible=fare is not None and fare.is_free_same_day_refundable is True),
             url=ota.booking_url,
         ), (ota.ota_id, ota.fare_type or '')))
     # 웹처럼 광고 운임을 맨 위에, 그다음 모든 결제수단 운임을 둔다. 묶음 안은 판매처 조회가 준 순서 그대로다 (정렬이 안정적이다). 웹도 받은 순서를 그대로
@@ -733,3 +796,152 @@ def _offers(
     # 판매사 목록 맨 위 광고 칸에 둔다 (2026-11-28 7C1109 '제주항공 공식 146,500원 제공')
     keyed.sort(key=lambda pair: (not pair[0].ad, pair[0].payment_condition is not None))
     return [offer for offer, _ in keyed], [key for _, key in keyed], shown_fares, sellers, len(ad_sellers), unbookable
+
+
+def _kg(baggage: NaverTransparencyBaggageModel | None, pieces: int | None) -> int | float | None:
+    """수하물 무게 (kg). 개수를 모르면(None) null, 무게가 0 이하이거나 없으면 null, 정수 값이면 int, 소수면 그대로."""
+    if pieces is None or baggage is None or baggage.weight is None or baggage.weight <= 0:
+        return None
+    weight = baggage.weight
+    return int(weight) if float(weight).is_integer() else weight
+
+
+def _pieces(baggage: NaverTransparencyBaggageModel | None) -> int | None:
+    """무료 수하물 개수. 판매처가 확인하지 않았으면(`identified` 가 참이 아니거나 칸이 null) None, 확인했는데 없다고 했거나 개수가 없으면 0 (웹 "불포함")."""
+    if baggage is None or baggage.identified is not True:
+        return None
+    if baggage.available is True and baggage.quantity is not None and baggage.quantity > 0:
+        return baggage.quantity
+    return 0
+
+
+# 리뷰 오탐 (2026-12-01): 웹 상세 번들 detail.js 의 환불·일정변경 태그가 identified 가 참이면 available 이 거짓·null 일 때 "환불불가"·"일정변경불가" 로 그린다. 그래서 (False, None) 이 웹과 같다
+def _permission(policy: NaverTransparencyPolicyModel | None) -> tuple[bool | None, bool | None]:
+    """취소·변경의 (되는지, 수수료가 드는지). 확인하지 않았으면 (None, None), 안 되면 (False, None)."""
+    if policy is None or policy.identified is not True:
+        return None, None
+    if policy.available is True:
+        return True, policy.is_fee_needed
+    return False, None
+
+
+def fare_rules_of(transparency: NaverPriceTransparencyModel) -> NaverFareRules | None:
+    """판매처 운임 조건 응답을 출력으로. 상세규정(`detail`)이 비었거나 없으면 None (웹이 태그를 그리지 않는다).
+
+    웹은 `detail` 이 비면 `tag` 에 값이 와 있어도 보여 주지 않는다 (2026-12-01 BX265 ICN→NRT: 하나투어·롯데관광·트래블버킷·투어비스는 `detail: []` 인데
+    `tag.cancel` 이 "환불 가능·수수료 없음" 으로 왔다). 그 값을 내면 웹에 없는 "환불가능" 을 말하게 된다.
+    """
+    if not transparency.detail:
+        return None
+    tag = transparency.tag
+    checked = tag.checked if tag else None
+    cabin = tag.cabin if tag else None
+    checked_pieces = _pieces(checked)
+    cabin_pieces = _pieces(cabin)
+    refundable, refund_fee = _permission(tag.cancel if tag else None)
+    changeable, change_fee = _permission(tag.change if tag else None)
+    return NaverFareRules(
+        checked_baggage_pieces=checked_pieces,
+        checked_baggage_kg=_kg(checked, checked_pieces),
+        cabin_baggage_pieces=cabin_pieces,
+        cabin_baggage_kg=_kg(cabin, cabin_pieces),
+        refundable=refundable,
+        refund_fee_needed=refund_fee,
+        changeable=changeable,
+        change_fee_needed=change_fee,
+        # 웹은 이 두 칸이 참일 때만 '마일리지 적립가능'·'사전좌석지정 무료' 태그를 그리고 거짓이면 아무것도 그리지 않는다 (detail.js).
+        # 거짓은 판매처가 알리지 않은 것이다: 2026-12-01 BX265 판매처 7곳 중 6곳이 false 였는데 4곳은 detail 이 비었고 2곳은
+        # detail.policy.mileage·additionalServices 가 null 이었다 (마일리지가 안 된다고 알린 판매처는 없었다). 그래서 참일 때만 낸다
+        mileage_earnable=True if tag and tag.is_mileage_available is True else None,
+        free_seat_selection=True if tag and tag.is_seat_selection_available is True else None,
+    )
+
+
+def _fetch_fare_rules(client: NaverClient, fare: NaverFareModel) -> NaverFareRules | None:
+    """판매처 하나의 운임 조건 (`getPriceTransparency`). 상세규정이 없으면 None.
+
+    Raises:
+        ValueError: GraphQL 에러가 있거나 결과(`priceTransparency`)가 null 일 때. 응답 검증 실패(`ValidationError`)도 `ValueError` 다.
+    """
+    # 부르는 쪽(`_with_fare_rules`)이 운임 조건 주소가 있는 운임만 넘긴다
+    response = client.run_request_price_transparency(NaverPriceTransparencyRequestPayloadModel(
+        ota_id=fare.partner_code,
+        price_transparency_url=fare.price_transparency_url or '',
+        price_transparency_url_sig=fare.price_transparency_url_sig,
+    ))
+    transparency = response.data.price_transparency if response.data else None
+    if response.errors or transparency is None:
+        raise ValueError('네이버 운임 조건 조회가 에러를 주었거나 결과가 비었습니다')
+    return fare_rules_of(transparency)
+
+
+def _with_fare_rules(client: NaverClient, pairs: list[tuple[NaverOffer, NaverFareModel | None]]) -> tuple[list[NaverOffer], list[str]]:
+    """출력에 나갈 판매처 운임마다 운임 조건(`fare_rules`)을 붙인다 (판매처마다 요청 1번, 같은 판매처·주소는 한 번만).
+
+    웹 상세는 판매사 목록의 판매처마다 `getPriceTransparency` 를 물어 수하물·환불 태그를 보여 준다. 광고 운임과 운임 조건 주소(`priceTransparencyUrl`)가
+    비어 있는 운임(웹도 묻지 않는다)은 묻지 않는다. 판매처 목록은 이미 받았으므로 조회가 실패해도 명령은 실패시키지 않고 그 운임을 `fare_rules` 없이 내고 알린다.
+    응답 상태 오류·형식 오류·GraphQL 에러는 그 판매처만 건너뛰고 계속하되, 성공 없이 연달아 3번 나면 서버가 계속 거절하는 것이라 남은 조회를 멈춘다.
+    요청 제한·전송 오류(연결·시간 초과)·브라우저 오류(`BaenggipyoError`, 재시도가 첫 화면을 다시 열다 나는 에러)는 같은 길로 더 보내도 같으므로 바로 멈춘다.
+    멈추면 받은 것까지 내고 알린다. `fare_rules` 가 붙은 운임은 웹처럼 `baggage_included` 를 위탁 수하물 개수로 정한다.
+
+    Returns:
+        tuple[list[NaverOffer], list[str]]: 운임 조건을 붙인 판매처 운임(받은 순서 그대로)과 조회하지 못한 판매처를 알리는 안내.
+    """
+    targets: dict[tuple[str, str], NaverFareModel] = {}
+    for offer, fare in pairs:
+        if not offer.ad and fare is not None and fare.price_transparency_url:
+            targets.setdefault((fare.partner_code, fare.price_transparency_url), fare)
+    rules: dict[tuple[str, str], NaverFareRules | None] = {}
+    skipped: set[tuple[str, str]] = set()
+    stop_cause: str | None = None
+    stop_tail = ''
+    # 멈췄을 때 아직 묻지 않은 (판매처, 주소). 멈추게 한 요청이 답을 못 받았으면 그것도 든다
+    not_asked: list[tuple[str, str]] = []
+    failures_in_a_row = 0
+    keys = list(targets)
+    for index, key in enumerate(keys):
+        try:
+            rules[key] = _fetch_fare_rules(client, targets[key])
+            failures_in_a_row = 0
+        except RateLimitedError as exc:
+            logger.warning('요청 제한에 닿아 운임 조건 조회를 멈춥니다: %s', exc.message)
+            stop_cause = '요청 제한에 닿아'
+            retry_after = exc.details.get('retry_after_seconds') if exc.details else None
+            if isinstance(retry_after, int):
+                stop_tail = f' ({retry_after}초 뒤 다시 부르면 받을 수 있습니다)'
+            not_asked = keys[index:]
+        except BaenggipyoError as exc:
+            logger.warning('브라우저 오류로 운임 조건 조회를 멈춥니다: %s', exc.message)
+            stop_cause = '브라우저 오류로'
+            not_asked = keys[index:]
+        except TransportError as exc:
+            logger.warning('전송 오류로 운임 조건 조회를 멈춥니다: %s', exc)
+            stop_cause = '연결 오류·시간 초과로'
+            not_asked = keys[index:]
+        except (HTTPStatusError, ValueError) as exc:
+            logger.warning('판매처 %s 의 운임 조건을 받지 못해 건너뜁니다: %s', key[0], type(exc).__name__)
+            skipped.add(key)
+            failures_in_a_row += 1
+            if failures_in_a_row >= MAX_FARE_RULE_FAILURES_IN_A_ROW:
+                stop_cause = '조회가 연달아 실패해'
+                not_asked = keys[index + 1:]
+        if stop_cause:
+            break
+    notes: list[str] = []
+    # 안내의 수는 출력하는 운임 줄로 센다. 한 판매처에 조회 주소가 둘이고 하나만 실패하면 다른 주소의 줄은 fare_rules 가 붙어 있다
+    rows = [(fare.partner_code, fare.price_transparency_url) for offer, fare in pairs if not offer.ad and fare is not None and fare.price_transparency_url]
+    skipped_rows = sum(key in skipped for key in rows)
+    unasked_rows = sum(key in not_asked for key in rows)
+    if skipped_rows:
+        notes.append(f'판매처 운임 {skipped_rows}개의 조건(수하물·환불)을 받지 못해 fare_rules 없이 냈습니다')
+    if stop_cause and unasked_rows:
+        notes.append(f'{stop_cause} 판매처 운임 {unasked_rows}개의 조건(수하물·환불)은 받지 못했습니다{stop_tail}')
+    shown: list[NaverOffer] = []
+    for offer, fare in pairs:
+        found = None if offer.ad or fare is None else rules.get((fare.partner_code, fare.price_transparency_url or ''))
+        if found is None:
+            shown.append(offer)
+            continue
+        pieces = found.checked_baggage_pieces
+        shown.append(offer.model_copy(update={'fare_rules': found, 'baggage_included': None if pieces is None else pieces > 0}))
+    return shown, notes
