@@ -119,8 +119,8 @@ CI 는 여전히 실제 API 를 부르지 않는다.
   | 판정 | 기준 |
   | --- | --- |
   | 정상 | exit 0, 결과 1건 이상 |
-  | 고장 | `PARSE_ERROR`·`INTERNAL_ERROR`·`NOT_FOUND`·`BROWSER_UNAVAILABLE`(`LAUNCH_TIMEOUT` 은 뺀다)·4xx(첫 화면 404 포함)·첫 화면이 다른 출처로 넘어감·`entry_page` 가 없는 500(API 응답 500) `UPSTREAM_ERROR` 같은 에러, 결과 0건, JSON 이 아닌 출력, 결과 파일 없음(조회 잡 실패), 출발 시각대를 건 검색에 그 시각대 밖 항공권(끝 시 정각 출발은 뺀다), 같은 날 왕복에 가는 편 중 가장 이른 도착보다 먼저 떠나는 오는 편(같은 시각은 정상) |
-  | 확인 못 함 | `RATE_LIMITED`(봇 차단·요청 제한), `NETWORK_ERROR`, 502·503 같은 서버 일시 오류이거나 `SEARCH_INCOMPLETE` 이거나 사이트 첫 화면이 접속을 막은(`blocked: true`, 첫 화면 401·403·451) `UPSTREAM_ERROR`, 첫 화면 문서 5xx(`entry_page: true` 이고 `status` 500 이상) `UPSTREAM_ERROR`, Chromium 이 제시간에 뜨지 않은(`reason: LAUNCH_TIMEOUT`) `BROWSER_UNAVAILABLE`, `FARE_UNAVAILABLE`(검색 직후 매진), 5분 안에 끝나지 않음, 앞 검색이 결과를 주지 않아 건너뛴 상세, 판매처를 모두 뺀 까닭을 `notes` 로 알린 상세(`offers` 0건) |
+  | 고장 | `PARSE_ERROR`·`INTERNAL_ERROR`·`NOT_FOUND`·`BROWSER_UNAVAILABLE`(`LAUNCH_TIMEOUT` 은 뺀다)·4xx(첫 화면 404 포함)·첫 화면이 다른 출처로 넘어감·`entry_page` 가 없는 500(API 응답 500) `UPSTREAM_ERROR` 같은 에러, 결과 0건, JSON 이 아닌 출력, 결과 파일 없음(조회 잡 실패. 러너를 받지 못한 묶음은 뺀다), 출발 시각대를 건 검색에 그 시각대 밖 항공권(끝 시 정각 출발은 뺀다), 같은 날 왕복에 가는 편 중 가장 이른 도착보다 먼저 떠나는 오는 편(같은 시각은 정상) |
+  | 확인 못 함 | GitHub 호스트 러너를 받지 못한 묶음(러너 부족, 결과 파일 없음), `RATE_LIMITED`(봇 차단·요청 제한), `NETWORK_ERROR`, 502·503 같은 서버 일시 오류이거나 `SEARCH_INCOMPLETE` 이거나 사이트 첫 화면이 접속을 막은(`blocked: true`, 첫 화면 401·403·451) `UPSTREAM_ERROR`, 첫 화면 문서 5xx(`entry_page: true` 이고 `status` 500 이상) `UPSTREAM_ERROR`, Chromium 이 제시간에 뜨지 않은(`reason: LAUNCH_TIMEOUT`) `BROWSER_UNAVAILABLE`, `FARE_UNAVAILABLE`(검색 직후 매진), 5분 안에 끝나지 않음, 앞 검색이 결과를 주지 않아 건너뛴 상세, 판매처를 모두 뺀 까닭을 `notes` 로 알린 상세(`offers` 0건) |
 
   API 응답 500(`entry_page` 가 없는 `UPSTREAM_ERROR`)은 고장으로 본다. 두 소스 모두 요청 형식이 맞지 않으면 늘 같은 500 을 줘서(네이버는 헤더가 빠지면, 스카이스캐너 달력은 도시를 `SEL` 로
   주면) 사이트가 바뀐 것일 수 있다. 사이트가 잠깐 아파 500 을 준 날은 고장으로 잘못 알릴 수 있다.
