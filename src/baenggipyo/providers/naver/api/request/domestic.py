@@ -35,6 +35,9 @@ query bookingOptions($combinedFares: [OtaFareInput!], $device: DeviceType!, $isF
       otaId
       otaType
       rank
+      refundPolicy(searchType: DOMESTIC) {
+        isFreeSameDayRefundable
+      }
     }
     otaList {
       active(searchType: DOMESTIC) {
@@ -47,6 +50,9 @@ query bookingOptions($combinedFares: [OtaFareInput!], $device: DeviceType!, $isF
       otaId
       otaType
       rank
+      refundPolicy(searchType: DOMESTIC) {
+        isFreeSameDayRefundable
+      }
     }
   }
 }

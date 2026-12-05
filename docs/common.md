@@ -51,7 +51,7 @@
 | 상세 `offers[]` | 판매처마다 `seller`, `seller_type`, `total_price_krw`, `price_per_adult_krw`, `fare_name`, `baggage_included`, 예약 `url` |
 | 공항 후보 (`search airports`) | `code`, `type`(`공항`·`도시`), `name`, `city`, `country`, `airports`(도시만), `domestic`, `near`·`distance_km`(스카이스캐너가 보여 주는 근처 공항만. 근처 공항이 아닌 후보는 키 없음, 근처 공항인데 기준 장소 이름·거리를 모르면 `null`) |
 | 달력 (`calendar` 의 `days[]`, 날짜 순) | `date`, `return_date`(왕복만), `min_price_per_adult_krw`(성인 1명 추정가, 왕복이면 왕복 합계). 결과 맨 위 `cheapest_days` 에 같은 모양으로 싼 순 3일 (같은 값이면 이른 날 먼저) |
-| 어디든지 (`explore` 의 `destinations[]`) | `code`(IATA, 스카이스캐너는 주지 않아 null), `city`, `country`, `country_code`, `min_price_per_adult_krw`(성인 1명 추정가, 왕복이면 왕복 합계), `direct`, `departure_date`, `return_date`(왕복만) |
+| 어디든지 (`explore` 의 `destinations[]`) | `code`(IATA, 스카이스캐너는 주지 않아 null), `city`, `country`, `country_code`, `min_price_per_adult_krw`(성인 1명 추정가, 왕복이면 왕복 합계. 가격을 모르면 `null`), `direct`, `departure_date`, `return_date`(왕복만) |
 
 소스에만 있는 필드(네이버 `card_discount_*`·`regular_*` 등)는 소스 문서에 있다. `regular_*` 는 할인이 없으면 키가 없고, 할인가를 썼는데 정가를 모르면 `null` 이다.
 

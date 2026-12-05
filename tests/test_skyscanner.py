@@ -27,6 +27,7 @@ from baenggipyo.providers.skyscanner.service.common import (
     SkyscannerLeg,
     SkyscannerPlace,
 )
+from baenggipyo.providers.skyscanner.service.explore import explore
 from baenggipyo.providers.skyscanner.service.flight import (
     SkyscannerFlightConditions,
     flight_id,
@@ -402,3 +403,57 @@ def test_flight_sends_last_known_search_session_id_to_sonar(
     with client:
         get_flight(client, value)
     assert json.loads(sent[0].content)['searchSessionId'] == expected
+
+
+# --- 어디든지 ---
+
+def test_explore_puts_unpriced_city_last_with_null_and_direct_drops_it() -> None:
+    # 웹은 flightQuotes 가 없는 도시를 가격 없는 카드로 목록 맨 끝에 보여 준다 (2026-12-01 실측: 서울 2027-06 어디든지 마쓰야마).
+    # 직항이면 웹이 직항 버킷만 써서 그 도시가 없다. 응답 모양이 드물어 가짜 응답으로 본다
+    def city(sky_code: str, name: str, price: float | None) -> dict[str, object]:
+        content: dict[str, object] = {'location': {'skyCode': sky_code, 'name': name, 'type': 'City'}, 'parentLocation': {'skyCode': 'JP', 'name': '일본'}}
+        if price is not None:
+            content['flightQuotes'] = {'cheapest': {'rawPrice': price, 'direct': True}, 'direct': {'rawPrice': price, 'direct': True}}
+        return {'type': 'LOCATION', 'content': content}
+
+    body = {
+        'context': {'status': 'complete', 'sessionId': 's'},
+        'everywhereDestination': {
+            'context': {'status': 'complete'},
+            'results': [city('MYJ', '마쓰야마', None), city('TYOA', '도쿄', 200000.0), city('OSAA', '오사카', 150000.0)],
+        },
+    }
+    origin = SkyscannerPlace(code='SEL', type='city', sky_id='SEL', entity_id='27538638')
+    results = {}
+    for direct in (False, True):
+        client = SkyscannerClient(rate_limit=RateLimitPolicy(min_interval=0))
+        client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
+        with client:
+            results[direct] = explore(client, origin, direct=direct)
+    assert [(d.city, d.min_price_per_adult_krw) for d in results[False].destinations] == [('오사카', 150000), ('도쿄', 200000), ('마쓰야마', None)]
+    assert results[False].destinations[-1].direct is None
+    assert any('웹처럼 맨 뒤에 두었습니다' in note for note in results[False].notes)
+    assert [d.city for d in results[True].destinations] == ['오사카', '도쿄']
+    assert any('직항 지표 가격이 없는 도시 1곳은 뺐습니다' in note for note in results[True].notes)
+
+
+def test_explore_limit_cutting_unpriced_cities_says_so_instead_of_putting_them_last() -> None:
+    # 가격 없는 도시는 맨 뒤라 --limit 에 모두 잘리면 출력에 null 줄이 없다. 그때 "맨 뒤에 두었습니다" 가 아니라 잘렸다고 알린다
+    def city(sky_code: str, price: float | None) -> dict[str, object]:
+        content: dict[str, object] = {'location': {'skyCode': sky_code, 'name': sky_code, 'type': 'City'}, 'parentLocation': {'skyCode': 'JP', 'name': '일본'}}
+        if price is not None:
+            content['flightQuotes'] = {'cheapest': {'rawPrice': price, 'direct': True}, 'direct': {'rawPrice': price, 'direct': True}}
+        return {'type': 'LOCATION', 'content': content}
+
+    body = {
+        'context': {'status': 'complete', 'sessionId': 's'},
+        'everywhereDestination': {'context': {'status': 'complete'}, 'results': [city('MYJ', None), city('TYOA', 200000.0), city('OSAA', 150000.0)]},
+    }
+    origin = SkyscannerPlace(code='SEL', type='city', sky_id='SEL', entity_id='27538638')
+    client = SkyscannerClient(rate_limit=RateLimitPolicy(min_interval=0))
+    client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
+    with client:
+        result = explore(client, origin, limit=2)
+    assert [d.city for d in result.destinations] == ['OSAA', 'TYOA']
+    assert any('맨 뒤라 --limit 에 잘렸습니다' in note for note in result.notes)
+    assert not any('웹처럼 맨 뒤에 두었습니다' in note for note in result.notes)

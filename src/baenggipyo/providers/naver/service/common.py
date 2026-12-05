@@ -16,6 +16,7 @@ from baenggipyo.core.flight import (
     DEPART_HOUR_BOUNDARIES,
     CabinClass,
     FlightConditions,
+    FlightModel,
     Itinerary,
     Offer,
     SearchSummary,
@@ -196,6 +197,26 @@ def unwrap_graphql(response: NaverGraphQLResponseModel, value: T | None, what: s
     return value
 
 
+REFUND_MARK_MISSING_NOTE = '결제당일 무료취소 표시를 받지 못해 same_day_free_cancel 없이 냈습니다'
+
+
+def unwrap_ota_list(response: NaverGraphQLResponseModel, value: T | None, what: str) -> tuple[T, bool]:
+    """판매처 목록 응답에서 결과를 꺼낸다. 결제당일 무료취소 표시(`refundPolicy`) 칸의 에러만 있으면 던지지 않는다.
+
+    GraphQL 부분 에러는 그 칸만 null 이고 나머지 `data` 는 온다. 표시 칸 하나 때문에 판매처 목록 전체를 잃지 않게 한다.
+    에러에 `path` 가 없으면 어느 칸인지 몰라 `unwrap_graphql` 처럼 던진다.
+
+    Returns:
+        tuple[T, bool]: 결과와 결제당일 무료취소 표시를 못 받았는지.
+
+    Raises:
+        BaenggipyoError: `refundPolicy` 밖의 GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
+    """
+    if value is not None and response.errors and all(error.path and 'refundPolicy' in error.path for error in response.errors):
+        return value, True
+    return unwrap_graphql(response, value, what), False
+
+
 def no_sellers_error(fare_count: int, what: str) -> BaenggipyoError:
     """운임을 보냈는데 판매처 조회가 판매처를 하나도 돌려주지 않았을 때의 에러 (`UPSTREAM_ERROR`).
 
@@ -304,6 +325,72 @@ class NaverItinerary(Itinerary):
         return super().brief_omitted_fields() | {'regular_price_per_adult_krw', 'regular_total_price_krw'}
 
 
+class NaverFareRules(FlightModel):
+    """판매처 운임 조건 (수하물·환불·변경). 웹 판매사 선택 목록이 판매처마다 붙이는 태그와 같은 값이다.
+
+    네이버가 상세규정을 줬을 때만 낸다 (`NaverOffer.fare_rules`). 모르면 null, 해당 없으면 키가 없다.
+    무료 기한과 수수료 금액은 내지 않는다.
+    """
+
+    checked_baggage_pieces: Annotated[
+        int | None,
+        Field(description='무료 위탁 수하물 개수. 0 이면 불포함, null 이면 판매처가 확인하지 않음 (웹 "확인필요")')
+    ] = None
+    checked_baggage_kg: Annotated[
+        int | float | None,
+        Field(description='무료 위탁 수하물 1개 무게 (kg). 개수가 0 보다 클 때 있고 무게를 모르면 null, 개수가 null 이면 null, 개수가 0 이면 키가 없다')
+    ] = None
+    cabin_baggage_pieces: Annotated[
+        int | None,
+        Field(description='무료 기내 수하물 개수. 0 이면 불포함, null 이면 판매처가 확인하지 않음')
+    ] = None
+    cabin_baggage_kg: Annotated[
+        int | float | None,
+        Field(description='무료 기내 수하물 1개 무게 (kg). 개수가 0 보다 클 때 있고 무게를 모르면 null, 개수가 null 이면 null, 개수가 0 이면 키가 없다')
+    ] = None
+    refundable: Annotated[
+        bool | None,
+        Field(description='환불이 되는지. null 이면 판매처가 확인하지 않음 (웹 "환불정보 확인필요")')
+    ] = None
+    refund_fee_needed: Annotated[
+        bool | None,
+        Field(description='환불 수수료가 드는지. 환불이 되면(refundable true) 있고 모르면 null, refundable 이 null 이면 null, 환불이 안 되면 키가 없다')
+    ] = None
+    changeable: Annotated[
+        bool | None,
+        Field(description='일정 변경이 되는지. null 이면 판매처가 확인하지 않음')
+    ] = None
+    change_fee_needed: Annotated[
+        bool | None,
+        Field(description='변경 수수료가 드는지. 변경이 되면(changeable true) 있고 모르면 null, changeable 이 null 이면 null, 변경이 안 되면 키가 없다')
+    ] = None
+    mileage_earnable: Annotated[
+        bool | None,
+        Field(description='판매처가 마일리지 적립이 된다고 알렸으면 true. 아니면 키가 없다 (안 된다는 뜻이 아니다)')
+    ] = None
+    free_seat_selection: Annotated[
+        bool | None,
+        Field(description='판매처가 사전 좌석 지정이 무료라고 알렸으면 true. 아니면 키가 없다 (안 된다는 뜻이 아니다)')
+    ] = None
+
+    def not_applicable_fields(self) -> frozenset[str]:
+        fields = super().not_applicable_fields()
+        if self.checked_baggage_pieces == 0:
+            fields = fields | {'checked_baggage_kg'}
+        if self.cabin_baggage_pieces == 0:
+            fields = fields | {'cabin_baggage_kg'}
+        if self.refundable is False:
+            fields = fields | {'refund_fee_needed'}
+        if self.changeable is False:
+            fields = fields | {'change_fee_needed'}
+        # 판매처가 알렸을 때만 true 이고 그 밖은 키를 뺀다 (`fare_rules_of`)
+        if self.mileage_earnable is not True:
+            fields = fields | {'mileage_earnable'}
+        if self.free_seat_selection is not True:
+            fields = fields | {'free_seat_selection'}
+        return fields
+
+
 class NaverOffer(Offer):
     """판매처 하나의 운임. 결제수단 조건이 있는 운임은 `payment_condition` 을 단다."""
 
@@ -314,6 +401,14 @@ class NaverOffer(Offer):
     ad: Annotated[
         bool | None,
         Field(description='웹이 광고 칸에 보여 주는 실시간 가격이 아닌 운임이면 true (그 값에 살 수 있는지 모른다). 대표 가격·가장 싼 운임에서 뺀다. 아니면 키가 없다')
+    ] = None
+    same_day_free_cancel: Annotated[
+        bool | None,
+        Field(description='네이버가 "결제당일 무료취소"(결제한 날 수수료 없이 취소)로 표시하는 운임이면 true. 표시하지 않으면 키가 없다 (안 된다는 뜻이 아니라 표시가 없다는 뜻)')
+    ] = None
+    fare_rules: Annotated[
+        NaverFareRules | None,
+        Field(description='판매처가 알린 운임 조건 (수하물·환불·변경). 네이버가 상세규정을 준 운임에만 있다. 키가 없으면 조건을 받지 않았거나 네이버 웹도 보여 주지 않는 운임이다 (안 된다는 뜻이 아니다)')
     ] = None
     regular_price_per_adult_krw: Annotated[
         int | None,
@@ -330,6 +425,10 @@ class NaverOffer(Offer):
             fields = fields | {'payment_condition'}
         if not self.ad:
             fields = fields | {'ad'}
+        if not self.same_day_free_cancel:
+            fields = fields | {'same_day_free_cancel'}
+        if self.fare_rules is None:
+            fields = fields | {'fare_rules'}
         if 'regular_price_per_adult_krw' not in self.model_fields_set:
             fields = fields | {'regular_price_per_adult_krw', 'regular_total_price_krw'}
         return fields
@@ -389,6 +488,16 @@ def incomplete_note(completed: bool | None, done: int | None, total: int | None,
 def is_ad_ota(ota: NaverOtaModel) -> bool:
     # 실시간 가격이 아닌 판매처. 웹은 판매사 목록 맨 위 광고 칸에 보여 준다 (국제선·국내선 같은 규칙)
     return ota.active is not None and ota.active.realtime is False
+
+
+def same_day_free_cancel(ota: NaverOtaModel, *, eligible: bool) -> bool | None:
+    """웹이 "결제당일 무료취소" 태그를 보여 주는 운임이면 True, 아니면 None (키 없음).
+
+    웹은 판매처의 `refundPolicy.isFreeSameDayRefundable` 과 운임·좌석 쪽 조건(`eligible`)이 모두 참일 때만 태그를 단다.
+    `eligible` 은 국제선이면 그 운임의 `isFreeSameDayRefundable`, 국내선이면 고른 편의 좌석이 환불불가(NR)가 아니라는 것이다.
+    """
+    refundable = ota.refund_policy is not None and ota.refund_policy.is_free_same_day_refundable is True
+    return True if refundable and eligible else None
 
 
 def seller_type_of(ota_type: str | None) -> SellerType | None:

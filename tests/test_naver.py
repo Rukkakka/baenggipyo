@@ -1,8 +1,14 @@
+from collections.abc import Callable
+
+import httpx
 import pytest
 
+from baenggipyo.core.errors import BaenggipyoError
+from baenggipyo.core.ratelimit import RateLimitedError
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.api.request.flight import (
     NaverFlightInternationalSearchFlightsRequestPayloadModel,
+    NaverPriceTransparencyRequestPayloadModel,
 )
 from baenggipyo.providers.naver.api.response.domestic import (
     NaverDomesticFareModel,
@@ -12,6 +18,7 @@ from baenggipyo.providers.naver.api.response.flight import (
     NaverBookingOptionsResponseModel,
     NaverFareModel,
     NaverFlightInternationalSearchFlightsResponseModel,
+    NaverPriceTransparencyResponseModel,
 )
 from baenggipyo.providers.naver.service.common import (
     NaverFlightConditions,
@@ -25,6 +32,7 @@ from baenggipyo.providers.naver.service.domestic import (
     parse_domestic_flight_id,
 )
 from baenggipyo.providers.naver.service.flight import (
+    NaverItineraryDetail,
     card_discount_fare,
     flight_id,
     general_fare,
@@ -110,6 +118,165 @@ def test_flight_keeps_representative_fare_when_limit_cuts(monkeypatch: pytest.Mo
         detail, _ = get_flight(client, flight_id(legs, NaverFlightConditions(adults=1, children=1), itinerary_id), offer_limit=2)
     assert (detail.cheapest_seller, detail.total_price_krw) == ('판매처1', 300000)
     assert [offer.seller for offer in detail.offers] == ['판매처2', '판매처1']
+
+
+def test_fare_rules_follow_web_tags_and_a_failed_lookup_only_drops_its_seller(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 웹은 상세규정(detail)이 비면 tag 에 값이 와 있어도 보여 주지 않는다 (P1: 환불 가능으로 왔지만 키가 없어야 한다). P2 는 위탁 수하물 1개 15kg·환불은 판매처가
+    # 확인하지 않음(null). 조회가 HTTP 500 인 P3 는 그 판매처만 fare_rules 없이 내고 알린다 (판매처 목록은 이미 받았다). 실제 API 로 이 셋을 한 번에 만들 수 없어 가짜 응답으로 본다
+    itinerary_id = '20261115ICNNRTZE0605'
+    point = {'airportCode': 'ICN', 'dateTime': '202611150800'}
+    event = NaverFlightInternationalSearchFlightsResponseModel.model_validate({
+        'itineraries': [{'itineraryId': itinerary_id, 'segments': [
+            {'departure': point, 'arrival': point | {'airportCode': 'NRT'}, 'marketingCarrier': {'airlineCode': 'ZE', 'flightNumber': '0605'}},
+        ]}],
+        'fareMappings': [{'itineraryIds': itinerary_id, 'fares': [
+            {'partnerCode': code, 'fareType': 'A01', 'adult': {'totalFare': 100000 + number}, 'reservationUrl': f'https://{code}',
+             'priceTransparencyUrl': f'https://pt/{code}', 'priceTransparencyUrlSig': 'sig', 'isFreeSameDayRefundable': code == 'P1'}
+            for number, code in enumerate(('P1', 'P2', 'P3'))
+        ]}],
+    })
+    options = NaverBookingOptionsResponseModel.model_validate({'data': {'bookingOptions': {'otaList': [
+        {'otaId': code, 'expName': f'판매처{code[1]}', 'fareType': 'A01', 'fare': 100000 + number, 'active': {'realtime': True}, 'bookingUrl': f'https://t/{code}',
+         'refundPolicy': {'isFreeSameDayRefundable': True}}
+        for number, code in enumerate(('P1', 'P2', 'P3'))
+    ]}}})
+    checked = {'available': True, 'identified': True, 'weight': 15, 'quantity': 1}
+    transparency = {
+        'P1': {'tag': {'cancel': {'available': True, 'identified': True, 'isFeeNeeded': False}}, 'detail': []},
+        'P2': {'tag': {'checked': checked, 'cancel': {'identified': False}}, 'detail': [{'id': '1'}]},
+    }
+
+    def lookup(self: NaverClient, payload: NaverPriceTransparencyRequestPayloadModel) -> NaverPriceTransparencyResponseModel:
+        if payload.ota_id not in transparency:
+            raise httpx.HTTPStatusError('500', request=httpx.Request('POST', 'https://x'), response=httpx.Response(500))
+        return NaverPriceTransparencyResponseModel.model_validate({'data': {'priceTransparency': transparency[payload.ota_id]}})
+
+    monkeypatch.setattr(NaverClient, 'run_request_flight_international_search_flights', lambda self, payload: event)
+    monkeypatch.setattr(NaverClient, 'run_request_booking_options', lambda self, payload: options)
+    monkeypatch.setattr(NaverClient, 'run_request_price_transparency', lookup)
+    legs = [NaverLeg(origin=NaverLocation(code='ICN', type='airport'), destination=NaverLocation(code='NRT', type='airport'), date='2026-11-15')]
+    with NaverClient() as client:
+        detail, notes = get_flight(client, flight_id(legs, NaverFlightConditions(), itinerary_id))
+    rows = {offer.seller: offer.model_dump() for offer in detail.offers}
+    assert 'fare_rules' not in rows['판매처1'] and 'fare_rules' not in rows['판매처3']
+    assert rows['판매처2']['fare_rules'] == {
+        'checked_baggage_pieces': 1, 'checked_baggage_kg': 15, 'cabin_baggage_pieces': None, 'cabin_baggage_kg': None, 'refundable': None, 'refund_fee_needed': None,
+        'changeable': None, 'change_fee_needed': None,
+    }
+    assert rows['판매처2']['baggage_included'] is True
+    # 결제당일 무료취소는 판매처와 운임 둘 다 참일 때만 (P2·P3 운임은 플래그가 없다)
+    assert [row.get('same_day_free_cancel') for row in rows.values()] == [True, None, None]
+    assert any('판매처 운임 1개의 조건' in note and 'fare_rules 없이' in note for note in notes)
+
+
+def _fare_rules_event(codes: list[str], urls_per_code: int = 1) -> NaverFlightInternationalSearchFlightsResponseModel:
+    itinerary_id = '20261115ICNNRTZE0605'
+    point = {'airportCode': 'ICN', 'dateTime': '202611150800'}
+    return NaverFlightInternationalSearchFlightsResponseModel.model_validate({
+        'itineraries': [{'itineraryId': itinerary_id, 'segments': [
+            {'departure': point, 'arrival': point | {'airportCode': 'NRT'}, 'marketingCarrier': {'airlineCode': 'ZE', 'flightNumber': '0605'}},
+        ]}],
+        'fareMappings': [{'itineraryIds': itinerary_id, 'fares': [
+            {'partnerCode': code, 'fareType': f'A0{url}', 'adult': {'totalFare': 100000 + number}, 'reservationUrl': f'https://{code}',
+             'priceTransparencyUrl': f'https://pt/{code}/{url}', 'priceTransparencyUrlSig': 'sig'}
+            for number, code in enumerate(codes)
+            for url in range(urls_per_code)
+        ]}],
+    })
+
+
+def test_fare_rules_lookup_stops_after_three_failures_in_a_row_and_never_says_zero_sellers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 서버가 계속 500 을 주면 판매처 수만큼 묻지 않고 연달아 3번에서 멈춘다. 한 판매처의 주소 둘 중 첫째가 400·둘째가 요청 제한이면 묻지 못한 둘째가 남아 "0곳" 이 아니다.
+    # 실제 API 로 만들 수 없는 서버 상태라 가짜 응답으로 본다
+    legs = [NaverLeg(origin=NaverLocation(code='ICN', type='airport'), destination=NaverLocation(code='NRT', type='airport'), date='2026-11-15')]
+
+    def run(codes: list[str], urls_per_code: int, raising: Callable[[NaverPriceTransparencyRequestPayloadModel], Exception]) -> tuple[list[str], list[str]]:
+        asked: list[str] = []
+        options = NaverBookingOptionsResponseModel.model_validate({'data': {'bookingOptions': {'otaList': [
+            {'otaId': code, 'expName': code, 'fareType': f'A0{url}', 'fare': 100000 + number, 'active': {'realtime': True}, 'bookingUrl': f'https://t/{code}'}
+            for number, code in enumerate(codes)
+            for url in range(urls_per_code)
+        ]}}})
+
+        def lookup(self: NaverClient, payload: NaverPriceTransparencyRequestPayloadModel) -> NaverPriceTransparencyResponseModel:
+            asked.append(payload.price_transparency_url)
+            raise raising(payload)
+
+        monkeypatch.setattr(NaverClient, 'run_request_flight_international_search_flights', lambda self, payload: _fare_rules_event(codes, urls_per_code))
+        monkeypatch.setattr(NaverClient, 'run_request_booking_options', lambda self, payload: options)
+        monkeypatch.setattr(NaverClient, 'run_request_price_transparency', lookup)
+        with NaverClient() as client:
+            _, notes = get_flight(client, flight_id(legs, NaverFlightConditions(), '20261115ICNNRTZE0605'))
+        return asked, notes
+
+    def server_error(payload: NaverPriceTransparencyRequestPayloadModel) -> Exception:
+        return httpx.HTTPStatusError('500', request=httpx.Request('POST', 'https://x'), response=httpx.Response(500))
+
+    asked, notes = run(['P1', 'P2', 'P3', 'P4'], 1, server_error)
+    assert len(asked) == 3
+    assert any('조회가 연달아 실패해 판매처 운임 1개의 조건' in note for note in notes)
+
+    def first_400_then_limited(payload: NaverPriceTransparencyRequestPayloadModel) -> Exception:
+        if payload.price_transparency_url.endswith('/0'):
+            return httpx.HTTPStatusError('400', request=httpx.Request('POST', 'https://x'), response=httpx.Response(400))
+        return RateLimitedError('naver', 60, 'cooldown')
+
+    asked, notes = run(['P1'], 2, first_400_then_limited)
+    assert len(asked) == 2
+    assert not any('운임 0개' in note for note in notes)
+    assert any('요청 제한에 닿아 판매처 운임 1개의 조건' in note and '60초 뒤 다시 부르면' in note for note in notes)
+
+
+def test_refund_policy_field_error_alone_keeps_the_seller_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GraphQL 부분 에러: 결제당일 무료취소 표시(refundPolicy) 칸만 에러면 판매처 목록은 그대로 내고 알린다. 다른 칸 에러나 path 없는 에러는 여전히 UPSTREAM_ERROR.
+    # 서버가 보낼 수 있는 정상 모양이지만 실제 API 로 만들 수 없어 가짜 응답으로 본다
+    legs = [NaverLeg(origin=NaverLocation(code='ICN', type='airport'), destination=NaverLocation(code='NRT', type='airport'), date='2026-11-15')]
+    ota = {'otaId': 'P1', 'expName': 'P1', 'fareType': 'A00', 'fare': 100000, 'active': {'realtime': True}, 'bookingUrl': 'https://t/P1', 'refundPolicy': None}
+
+    def run(errors: list[dict[str, object]]) -> tuple[NaverItineraryDetail, list[str]]:
+        options = NaverBookingOptionsResponseModel.model_validate({'data': {'bookingOptions': {'otaList': [ota]}}, 'errors': errors})
+        monkeypatch.setattr(NaverClient, 'run_request_flight_international_search_flights', lambda self, payload: _fare_rules_event(['P1']))
+        monkeypatch.setattr(NaverClient, 'run_request_booking_options', lambda self, payload: options)
+        monkeypatch.setattr(NaverClient, 'run_request_price_transparency', lambda self, payload: NaverPriceTransparencyResponseModel.model_validate(
+            {'data': {'priceTransparency': {'tag': {}, 'detail': []}}}))
+        with NaverClient() as client:
+            return get_flight(client, flight_id(legs, NaverFlightConditions(), '20261115ICNNRTZE0605'))
+
+    detail, notes = run([{'message': 'x', 'path': ['bookingOptions', 'otaList', 0, 'refundPolicy']}])
+    assert any('same_day_free_cancel 없이' in note for note in notes)
+    assert 'same_day_free_cancel' not in detail.offers[0].model_dump()
+    for errors in ([{'message': 'x', 'path': ['bookingOptions', 'otaList', 0, 'fare']}], [{'message': 'x'}]):
+        with pytest.raises(BaenggipyoError) as raised:
+            run(errors)
+        assert raised.value.code == 'UPSTREAM_ERROR'
+
+
+def test_search_notes_round_trips_that_return_to_another_airport(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 도시 왕복(SEL↔TYO)에서 서버는 갈 때 내린 공항(HND)과 다른 공항(NRT)에서 돌아오는 항공권도 준다 (isSameDepArrAirport 를 보내지 않는다). 웹은 기본으로 빼므로 알린다
+    def journey(itinerary_id: str, origin: str, destination: str) -> dict[str, object]:
+        return {'itineraryId': itinerary_id, 'segments': [{
+            'departure': {'airportCode': origin, 'dateTime': '202612170800'}, 'arrival': {'airportCode': destination, 'dateTime': '202612171000'},
+            'marketingCarrier': {'airlineCode': 'MM', 'flightNumber': '0808'},
+        }]}
+
+    event = NaverFlightInternationalSearchFlightsResponseModel.model_validate({
+        'itineraries': [journey('OUT1', 'ICN', 'HND'), journey('BACK1', 'HND', 'ICN'), journey('BACK2', 'NRT', 'ICN')],
+        'fareMappings': [
+            {'itineraryIds': 'OUT1-BACK1', 'fares': [{'partnerCode': 'P1', 'fareType': 'A01', 'adult': {'totalFare': 100000}}]},
+            {'itineraryIds': 'OUT1-BACK2', 'fares': [{'partnerCode': 'P1', 'fareType': 'A01', 'adult': {'totalFare': 110000}}]},
+        ],
+    })
+    monkeypatch.setattr(NaverClient, 'run_request_flight_international_search_flights', lambda self, payload: event)
+    monkeypatch.setattr('baenggipyo.providers.naver.service.flight.partner_names', lambda client: {})
+    legs = [
+        NaverLeg(origin=NaverLocation(code='SEL', type='city'), destination=NaverLocation(code='TYO', type='city'), date='2026-12-17'),
+        NaverLeg(origin=NaverLocation(code='TYO', type='city'), destination=NaverLocation(code='SEL', type='city'), date='2026-12-21'),
+    ]
+    with NaverClient() as client:
+        result = search_flights(client, legs, limit=10)
+    assert [note for note in result.notes if '다른 공항' in note] == [
+        '갈 때 내린 공항과 다른 공항에서 돌아오거나 다른 공항으로 돌아오는 항공권 1개가 섞여 있습니다 (네이버 웹은 기본으로 빼고 보여 줍니다). journeys 의 공항 코드를 확인하세요'
+    ]
 
 
 def _search_event(prices: dict[str, tuple[dict[str, int], ...]]) -> NaverFlightInternationalSearchFlightsResponseModel:

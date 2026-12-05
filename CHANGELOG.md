@@ -20,6 +20,7 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 - 스카이스캐너 `search airports` 가 웹 자동완성과 같은 후보를 준다. '부산' 은 도시 `PUSA` 후보가 아니라 김해 공항 `PUS` 로 해석되고, 웹이 근처 공항으로 보여 주는 후보(울산 `USN` 등)는 `near` 가 붙은 공항으로 나온다. 이름 해석에는 쓰지 않는다
 - 스카이스캐너 `flight` 가 판매처 가격 조회에서 가격 있는 운임을 못 받으면 전에는 성공하던 호출도 에러로 끝날 수 있다. 검색에서 찾았어도 판매처 가격 조회가 끝났다는 표시 없이 항공권 정보를 거듭 주지 않거나 시간 상한(40초)에 끝나지 않으면 `SEARCH_INCOMPLETE`(잠시 뒤 다시), 판매처 가격 조회가 요청 제한에 걸리면 `RATE_LIMITED`, 판매처 가격 조회가 끝났는데 가격 있는 운임이 없으면(항공권 정보가 없어도) `FARE_UNAVAILABLE`, 금액을 원 단위로 읽을 수 없는 운임이 섞였으면 `PARSE_ERROR`(`reason: PRICE_UNREADABLE`), 판매처 가격 응답에 세션 ID 가 없어 더 묻지 못하면 `PARSE_ERROR`(`SESSION_ID_MISSING`)다
 - 스카이스캐너 결과의 남은 요청 안내(`notes`)와 `limits` 의 스카이스캐너 `requests_last_hour`·`requests_remaining_hour`·`hour_slot_wait_seconds` 가 없어졌다 (시간당 상한이 없어져서)
+- 스카이스캐너 `explore` 가 지표 가격이 없는 도시를 빼지 않고 웹처럼 맨 뒤에 `min_price_per_adult_krw: null`(모름)·`direct: null` 로 낸다 (직항만 보는 `--direct` 는 그대로 뺀다). 쓰는 쪽은 `min_price_per_adult_krw` 가 null 이면 가격 모름으로 읽고 정렬·비교에서 빼야 한다 (#198)
 
 ### 추가
 
@@ -33,6 +34,9 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 - 네이버 국제선 `--full` 의 `regular_price_per_adult_krw`·`regular_total_price_krw`: 이벤트 할인 전 정가 (할인이 없으면 키 없음). `flight` 의 `offers[]` 에는 `--full` 없이도 나온다. 할인가를 썼는데 정가를 모르면 `null`
 - 스카이스캐너 `search airports` 후보의 `near`(검색한 장소 이름)·`distance_km`: 근처 공항일 때만. 기준 장소 이름을 모르면 `near: null`
 - 네이버 `flight` 의 `offers[].ad`: 웹이 판매사 목록 광고 칸에 보여 주는 실시간이 아닌 운임(항공사 공식 등)도 `ad: true` 로 낸다. 전에는 뺐다. 대표 가격·가장 싼 운임에는 쓰지 않고, `seller_count` 가 `search flights` 와 같아진다 (국내선 `flight` 의 `seller_count` 도 광고 판매처를 센다)
+- 네이버 `flight` 판매처 운임에 `same_day_free_cancel`: 네이버가 "결제당일 무료취소" 로 표시하는 운임이면 `true` (국제선·국내선, 아니면 키 없음. 안 된다는 뜻이 아니라 표시가 없다는 뜻). 네이버가 이 표시만 오류로 주면 명령은 실패하지 않고 `notes` 로 알린다 (#199)
+- 네이버 국제선 `flight` 판매처 운임에 `fare_rules`: 판매처가 알린 무료 위탁·기내 수하물 개수·무게, 환불·변경 가능 여부와 수수료 필요 여부, 마일리지 적립·사전 좌석 지정 무료(알렸을 때만 `true`) (판매처가 상세 규정을 줄 때만). 있는 운임의 `baggage_included` 는 위탁 개수를 따른다. 출력한 판매처 운임의 판매처·조회 주소마다 조회해 국제선 `flight` 요청이 많아야 출력 운임 수(`--limit`, 기본 10)만큼 늘고, 조회가 실패하면 그 운임은 `fare_rules` 없이 나오며 `notes` 로 못 받은 운임 수를 알린다 (요청 제한이면 몇 초 뒤 다시 부를지도). 대표 가격 운임에 `fare_rules` 가 있으면 맨 위 `baggage_included` 도 그 값을 따른다 (#200)
+- 네이버 도시 왕복 `search flights` 에 갈 때 내린 공항과 다른 공항에서 돌아오거나 처음 떠난 공항과 다른 공항으로 돌아오는 항공권이 섞이면 `notes` 로 개수를 알린다 (웹은 "출도착 동일 공항 요금만 보기" 를 기본으로 켜 빼지만 baenggipyo 는 섞어 낸다) (#202)
 
 ### 변경
 
@@ -49,6 +53,7 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 
 ### 수정
 
+- 네이버 수하물 `PARTIAL`(일부 유료)이 `baggage_included` 에서 모름(null)으로 나오던 문제. 웹처럼 `false`(불포함)로 낸다 (`search flights`·`flight`) (#201)
 - 요청 제한 상태 파일(`<state_dir>/ratelimit/<소스>.json`)에 아주 큰 정수가 있으면 그 소스의 모든 명령과 `limits`·`limits --reset` 이 `INTERNAL_ERROR` 로 실패하던 문제. 이제 깨진 값으로 보고 버린다
 - `FARE_UNAVAILABLE` 에러에서 소스가 알려 주지 않은 `fare_status`·`reason` 이 키째 빠지던 문제. 이제 모름이라 `null` 로 낸다
 - 서버 오류 본문을 에러 `message` 에 실을 때 HTML 스크립트의 JS 문자열 안 JSON(`"{\"token\":\"…\"}"`), `Authorization: Bearer …`, 이어진 쿠키(`Cookie: a=…; b=…`)의 두 번째 값부터가 가려지지 않던 문제

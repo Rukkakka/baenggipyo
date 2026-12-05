@@ -57,6 +57,7 @@ from baenggipyo.providers.naver.service.common import (
     DEFAULT_OFFER_LIMIT,
     MAX_LIMIT,
     MAX_OFFER_LIMIT,
+    REFUND_MARK_MISSING_NOTE,
     SITE_URL,
     NaverFlightConditions,
     NaverFlightSearchResult,
@@ -73,9 +74,10 @@ from baenggipyo.providers.naver.service.common import (
     no_sellers_error,
     partner_names,
     price_sort_key,
+    same_day_free_cancel,
     seller_type_of,
     trip_type_of,
-    unwrap_graphql,
+    unwrap_ota_list,
 )
 
 from typing import (
@@ -96,6 +98,9 @@ SEAT_CLASS_LABELS: dict[str, str] = {
     'Y': '일반석',
     'C': '비즈니스석',
 }
+# 환불불가 특가석 좌석 코드. 웹 `_app` 청크(https://flight.naver.com/_next/static/chunks/pages/_app-83013bfdf1cc78c9.js) 모듈 11054 의
+# enum `NON_REFUNDABLE="NR"` 로 확인했다 (2026-12-01). 웹은 이 좌석이면 "결제당일 무료취소" 를 달지 않는다
+NON_REFUNDABLE_SEAT_CLASS: str = 'NR'
 # 국내선에는 프리미엄일반석·일등석이 없다. 서버 캐시 키는 늘 YC(전체)라 좌석은 filter.seatClass 로 건다 (2026-10-11 실측)
 SEAT_FILTER_BY_CABIN: dict[CabinClass, list[str]] = {
     '일반석': ['NR', 'NB', 'L', 'D', 'Y'],
@@ -747,7 +752,8 @@ def _ota_fare(pairs: list[tuple[NaverDomesticFlightModel, NaverDomesticFareModel
     )
 
 
-def _offer(ota: NaverOtaModel, fare_name: str, per_adult: int | None, *, total_known: bool) -> NaverOffer:
+def _offer(ota: NaverOtaModel, fare_name: str, per_adult: int | None, *, total_known: bool, refundable_seats: bool) -> NaverOffer:
+    """판매처 운임 한 줄. `refundable_seats` 는 이 줄이 파는 편의 좌석이 모두 환불불가(`NON_REFUNDABLE_SEAT_CLASS`)가 아니라는 것이다."""
     return NaverOffer(
         seller=ota.exp_name,
         seller_type=seller_type_of(ota.ota_type),
@@ -756,6 +762,7 @@ def _offer(ota: NaverOtaModel, fare_name: str, per_adult: int | None, *, total_k
         price_per_adult_krw=per_adult,
         fare_name=fare_name,
         ad=True if is_ad_ota(ota) else None,
+        same_day_free_cancel=same_day_free_cancel(ota, eligible=refundable_seats),
         url=ota.booking_url,
     )
 
@@ -855,23 +862,29 @@ def get_domestic_flights(
             ],
         )
     response = client.run_request_booking_options_domestic(payload)
-    options = unwrap_graphql(response, response.data.booking_options if response.data else None, '국내선 판매처')
+    options, refund_missing = unwrap_ota_list(response, response.data.booking_options if response.data else None, '국내선 판매처')
+    if refund_missing:
+        notes.append(REFUND_MARK_MISSING_NOTE)
     if (ota_fares or combined_fares) and not options.ota_list and not options.combined:
         raise no_sellers_error(len(ota_fares) + len(combined_fares), '국내선 판매처 조회')
     per_adult = {agt: sum(fare_per_person(fare)[0] for _, fare in pairs) for agt, pairs in whole.items()}
     total_known = {agt: _pairs_total(pairs, conditions) is not None for agt, pairs in whole.items()}
+    # 웹의 "결제당일 무료취소": 판매처 한 곳이 모든 편을 파는 운임은 고른 편이 모두, 따로 예약하는 조합 줄은 그 줄의 편이 환불불가(NR) 좌석이 아니어야 한다
+    all_refundable_seats = all(flight.seat_class != NON_REFUNDABLE_SEAT_CLASS for flight in flights)
     offers = [
-        _offer(ota, '성인/모든 결제수단', per_adult.get(ota.ota_id), total_known=total_known.get(ota.ota_id, False))
+        _offer(ota, '성인/모든 결제수단', per_adult.get(ota.ota_id), total_known=total_known.get(ota.ota_id, False), refundable_seats=all_refundable_seats)
         for ota in options.ota_list
     ]
     # 따로 예약하는 조합은 편마다 한 줄씩 온다. 넘긴 순서(가는 편, 오는 편)와 판매처로 어느 편인지 붙인다
     direction_by_agent = {fare.ota_id: label for fare, label in zip(combined_fares, ('가는 편', '오는 편'))}
+    # 조합 줄의 편도 같은 순서(`flights`)다. 표에 없는 줄은 어느 편인지 몰라 태그를 달지 않는다
+    refundable_seat_by_agent = {fare.ota_id: flight.seat_class != NON_REFUNDABLE_SEAT_CLASS for fare, flight in zip(combined_fares, flights)}
     combined_known = {best.agt_code: fare_total(best, conditions) is not None for best in combined_bests}
     # 줄마다 그 편의 성인 1인 요금. 유아가 있으면 합계가 null 이라 이 값이 없으면 가장 싼 조합의 가격이 offers 에 없다
     combined_per_adult = {best.agt_code: fare_per_person(best)[0] for best in combined_bests}
     combined = [
         _offer(ota, f"{direction_by_agent.get(ota.ota_id, '한 편')}만 (다른 편은 다른 판매처에서 따로 예약)", combined_per_adult.get(ota.ota_id),
-               total_known=combined_known.get(ota.ota_id, False))
+               total_known=combined_known.get(ota.ota_id, False), refundable_seats=refundable_seat_by_agent.get(ota.ota_id, False))
         for ota in options.combined if not is_ad_ota(ota)
     ]
     # 판매처 운임을 (광고인지, 합계, 성인 1인 요금, 조합인지, 줄) 로 묶어 싼 순으로 세운다. 합계를 모르면(유아, 소아 운임 없는 판매처) 성인 1인 요금으로

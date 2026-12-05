@@ -136,7 +136,7 @@ baenggipyo skyscanner search flights ICN NRT --depart 2026-11-20 --direct --airl
   날의 값이고 15일은 315,865원이었다, 2026-10-20). 고른 도시는 `calendar` 로 그 가격의 날을 찾은 뒤 `search flights` 한다. `--round-trip` 은
   `calendar` 가 편도만 되어 날짜를 찾을 수 없으니 그 달 날짜로 `search flights` 한다.
 - `sky_code` 는 IATA 가 아니라 검색에 쓸 수 없다 (`AIRPORT_NOT_FOUND`). 고른 도시는 도시 **이름**(`city`)이나 `search airports` 의 코드로 넣는다.
-- 지표 가격이 없는 도시는 싼 순으로 세울 수 없어 빼고 그 수를 `notes` 로 알린다.
+- 지표 가격이 없는 도시는 웹 어디든지 목록처럼 `min_price_per_adult_krw: null`(모름)·`direct: null` 로 맨 뒤에 둔다 (싼 순은 가격이 있는 도시끼리, 가격 없는 도시는 받은 순서). `--limit` 에 잘릴 수 있고, 맨 뒤에 둔 수와 잘린 수를 `notes` 로 알린다. 검색이 덜 끝났으면 아직 못 받은 가격일 수 있다고 함께 알린다. `--direct` 는 직항 지표 가격이 없는 도시를 빼고 그 수를 `notes` 로 알린다.
 
 ```bash
 baenggipyo skyscanner explore SEL --month 2026-11 --round-trip

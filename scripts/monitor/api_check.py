@@ -6,7 +6,7 @@
 - 고장: 응답 형식 오류·서버 거절(4xx·500)·내부 오류 같은 에러, 결과 0건, JSON 이 아닌 출력. 인기 노선이라 0건이면 사이트가 바뀐 것으로 본다.
   출발 시각대 조건을 건 검색은 그 시각대 밖 항공권이 섞여도 고장이다 (네이버가 필터를 말없이 무시하게 된 것).
   네이버 국내선 같은 날 왕복은 가는 편 도착 전에 떠나는 오는 편이 섞여도 고장이다 (서버 필터 arrivalTypeTimeFilter 를 무시하게 된 것)
-- 확인 못 함: 봇 차단·요청 제한·네트워크 오류·서버 일시 오류(502·503 등)·검색 시간 초과·검색 직후 매진, 판매처가 모두 빠진 상세.
+- 확인 못 함: GitHub 러너를 받지 못한 조회 잡(결과 파일 없음), 봇 차단·요청 제한·네트워크 오류·서버 일시 오류(502·503 등)·검색 시간 초과·검색 직후 매진, 판매처가 모두 빠진 상세.
   사이트가 바뀐 것인지 알 수 없다
 
     python scripts/monitor/api_check.py run naver --out result-naver.json
@@ -438,6 +438,33 @@ def _update_issues(results: list[dict], dry_run: bool) -> None:
             write=True, dry_run=dry_run)
 
 
+def _unassigned_groups(groups: list[str]) -> set[str]:
+    """이 실행의 잡 목록에서 러너를 받지 못한 `조회 (<묶음>)` 잡의 묶음. 알 수 없으면(환경 변수 없음·gh 실패) 빈 집합이다."""
+    run_id, repository = os.environ.get('GITHUB_RUN_ID'), os.environ.get('GH_REPO')
+    if not run_id or not repository:
+        return set()
+    try:
+        # --paginate 는 쪽마다 JSON 객체를 이어 붙여 내므로 --jq 로 잡마다 한 줄씩 받는다
+        text = _gh('api', f'repos/{repository}/actions/runs/{run_id}/jobs', '--paginate', '--jq', '.jobs[] | {name, runner_name, conclusion}')
+        jobs = [json.loads(line) for line in text.splitlines() if line.strip()]
+    except (subprocess.CalledProcessError, OSError, ValueError) as error:
+        print(f'잡 목록을 받지 못해 러너 부족을 가리지 못함: {error}', file=sys.stderr)
+        return set()
+    return {
+        group for group in groups
+        for job in jobs
+        if job.get('name') == f'조회 ({group})' and not job.get('runner_name') and job.get('conclusion') == 'cancelled'
+    }
+
+
+def _missing_result(group: str, unassigned: bool) -> dict:
+    if unassigned:
+        step = {'label': '조회 잡', 'command': '-', 'status': UNKNOWN, 'detail': 'GitHub 러너를 받지 못해 조회하지 못함 (러너 부족)'}
+        return {'group': group, 'status': UNKNOWN, 'steps': [step]}
+    step = {'label': '조회 잡', 'command': '-', 'status': BROKEN, 'detail': '결과 파일 없음 (조회 잡 실패)'}
+    return {'group': group, 'status': BROKEN, 'steps': [step]}
+
+
 def report(paths: list[str], *, issues: bool, dry_run: bool) -> int:
     """묶음별 결과 파일을 모아 표를 남기고, 고장이 있으면 1 을 돌려준다 (실행이 실패로 끝나 GitHub 이 메일로 알린다)."""
     found = {}
@@ -447,9 +474,11 @@ def report(paths: list[str], *, issues: bool, dry_run: bool) -> int:
             continue
         result = json.loads(Path(path).read_text(encoding='utf-8'))
         found[result['group']] = result
-    # 결과 파일이 없는 묶음은 조회 잡이 감시 코드나 설치에서 실패한 것이다
+    # 결과 파일이 없는 묶음은 조회 잡이 감시 코드나 설치에서 실패한 것이라 고장이다. 다만 GitHub 이 러너를 주지 못한 묶음은 확인 못 함이다
+    missing = [group for group in GROUPS if group not in found]
+    unassigned = _unassigned_groups(missing) if missing else set()
     results = [
-        found.get(group) or {'group': group, 'status': BROKEN, 'steps': [{'label': '조회 잡', 'command': '-', 'status': BROKEN, 'detail': '결과 파일 없음 (조회 잡 실패)'}]}
+        found.get(group) or _missing_result(group, group in unassigned)
         for group in GROUPS
     ]
     text = f'## API 감시 {_today()}\n\n{_table(results)}\n'

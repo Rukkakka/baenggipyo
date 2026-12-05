@@ -84,7 +84,7 @@ class RateLimitedError(BaenggipyoError):
             hint = '봇 차단을 피하려고 시간당 요청 수를 묶어 둔 것입니다. 기다리는 동안 다른 소스를 쓰세요'
         else:
             message = f'{source} 분당 요청 상한에 도달했습니다. {seconds}초 뒤 다시 시도하세요'
-            # 요청 수를 줄이는 옵션은 없다 (--limit 은 요청 수와 상관없다). 명령이 한꺼번에 몰린 것이라 기다리라고만 한다
+            # 대부분 명령에는 요청 수를 줄이는 옵션이 없다 (네이버 국제선 flight 만 --limit 이 운임 조건 조회 수를 정한다). 명령이 한꺼번에 몰린 것이라 기다리라고만 한다
             hint = '짧은 시간에 명령이 몰린 것입니다. retry_after_seconds 만큼 기다렸다 다시 부르세요'
         details: dict[str, Any] = {'retry_after_seconds': seconds, 'reason': reason}
         if entry_status is not None:

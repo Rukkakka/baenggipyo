@@ -14,7 +14,7 @@
 | `search airports` | GraphQL `autocompleteLocations` 1회 | `airport` |
 | `search flights` (편도·왕복·다구간) | 공항 해석(입력마다 `autocompleteLocations` 1회) → `route_kind` 로 국제선·국내선 가름 → `bookingPartners`(하루 한 번, 아래 판매처 이름) → `searchFlights` SSE 1회 (끝까지 읽음) | `airport` → `flight` |
 | `search flights` (국내선 편도·왕복) | 공항 해석 → `bookingPartners`(하루 한 번) → `/flight/domestic/searchFlights` SSE 1회(가는 편), 왕복이면 캐시 조회 1회(오는 편) | `airport` → `domestic` |
-| `flight` | `searchFlights` 캐시 조회(`selectedItineraries`) 1회 → GraphQL `getOtaList` 1회. 캐시가 만료됐으면 새 검색 1회 + 캐시 조회 1회 더 | `flight` |
+| `flight` | `searchFlights` 캐시 조회(`selectedItineraries`) 1회 → GraphQL `getOtaList` 1회 → 출력한 판매처마다 `getPriceTransparency` 1회 (조회 주소가 있는 곳만, 같은 판매처·주소는 1회). 캐시가 만료됐으면 새 검색 1회 + 캐시 조회 1회 더 | `flight` |
 | `flight` (국내선 편 1~2개, ID 가 `D-` 로 시작) | `bookingPartners`(하루 한 번) → 편마다 국내선 캐시 조회 1회(만료면 새 검색) → GraphQL `bookingOptions`(DOMESTIC) 1회 | `domestic` |
 | `calendar` | 공항 해석 2회 → GraphQL `minPricesByDate` 1회 | `airport` → `calendar` |
 | `explore` | 공항 해석 1회 → GraphQL `minPricesByDestination` 1회 (`size` 없이 전부) | `airport` → `explore` |
@@ -101,7 +101,7 @@
     코드 `738` 이 섞여 오고, 모르면 빈 문자열이라 `null` 로 바꾼다. 2026-10-15 ICN→KIX 10편 중 5편이 빈 문자열).
   - `fareMappings[]`: 항공권 하나(여정 조합)의 운임 목록. `itineraryIds` 는 여정 ID 를 `-` 로 이은 것이다 (왕복 예
     `20261115ICNNRTET0672-20261120NRTICNET0673`). 이 값을 항공권 ID 로 쓴다. `fares[]` 는 판매처 × 운임 종류마다 하나:
-    `partnerCode`(판매처), `fareType`, `adult`·`child`·`infant` 의 `totalFare`·`tax`·`qCharge`, `baggageFeeType`(`FREE`·`CHARGE`·`UNKNOWN`),
+    `partnerCode`(판매처), `fareType`, `adult`·`child`·`infant` 의 `totalFare`·`tax`·`qCharge`, `baggageFeeType`(`FREE`·`CHARGE`·`PARTIAL`·`UNKNOWN`. `PARTIAL`(일부 유료)도 웹은 "위탁수하물 불포함" 이라 `baggage_included: false` 다),
     `isConfirmed`, `reservationUrl`.
 - **운임 종류(`fareType`)에 카드 할인이 섞인다.** `A01` 은 "성인/모든 결제수단", `A01/Bxx` 는 특정 카드·간편결제 할인
   (`A01/B80` "현대 M2/M3 Edition2(이용실적 충족시)" 처럼 조건부도 있음), `A07` 은 장애인 운임이다. 사이트의 최저가 표시(`lowestFare.direct`)
@@ -161,6 +161,12 @@
      `offers[].url` 로 그대로 낸다 ([내보내지 않는 정보](../output-contract.md#내보내지-않는-정보)의 `url` 예외). 검색 캐시(15분)가 지난 뒤에도
      열린다 (발급 17분 뒤에도 같은 판매처로 307, 2026-10-11 ICN→NRT 와이페이모어). 더 긴 시간은 재지 않았다.
    - 응답에 판매처 연락처(`csInfo`)·사업자 정보가 있지만 내보내지 않는다.
+3. **결제당일 무료취소 표시**: `getOtaList` 의 `otaList` 에 `refundPolicy(searchType: INTERNATIONAL){isFreeSameDayRefundable}` 를 더해 받는다 (국내선은 `combined`·`otaList` 둘 다 `refundPolicy(searchType: DOMESTIC)`). 웹 국제선 상세 번들(`nm`)은 이 값과 검색 운임(`fares[]`)의 `isFreeSameDayRefundable` 가 모두 참일 때만 "결제당일 무료취소" 를 단다. 출력 `same_day_free_cancel: true` 는 같은 조건이고(`same_day_free_cancel`), 아니면 키가 없다. 국내선은 판매처 `refundPolicy` 가 참이고 그 운임이 파는 편의 좌석이 환불불가 특가석(`NON_REFUNDABLE_SEAT_CLASS` = `NR`)이 아닐 때다. 판매처 한 곳이 모든 편을 파는 운임은 고른 편 모두, 따로 예약하는 조합 줄은 `combined_fares`·`flights` 를 순서대로 묶은 판매처 코드→좌석 표로 그 줄의 편을 판정하고 표에 없으면 키가 없다. `NR` 은 웹 `_app` 청크(모듈 11054)의 enum `NON_REFUNDABLE="NR"` 로 확인했다 (2026-12-01). 요청은 늘지 않는다 (같은 쿼리에 필드만 더했다). 덤 칸이라 그 칸만의 GraphQL 부분 에러(`errors[].path` 에 `refundPolicy`, `data` 는 옴)는 명령을 실패시키지 않는다 (`unwrap_ota_list`): 판매처 목록을 그대로 쓰고 `same_day_free_cancel` 을 빼며 `결제당일 무료취소 표시를 받지 못해 same_day_free_cancel 없이 냈습니다` 로 알린다. `path` 가 없거나 다른 칸 에러가 섞이면 전처럼 `UPSTREAM_ERROR` 다 (2026-12-05 리뷰. 이 부분 에러는 실측에서 본 적이 없고 GraphQL 표준 모양으로 다룬다).
+4. **판매처 운임 조건**(국제선, 사이트 오퍼레이션 `getPriceTransparency`, 루트 필드 `priceTransparency`, action id `price_transparency`): 변수는 검색 운임(`fares[]`)의 `priceTransparencyUrl`·`priceTransparencyUrlSig` 와 판매처 코드(`otaId`)다. 응답의 `tag`(위탁·기내 수하물 `checked`·`cabin` 의 `identified`·`available`·`quantity`·`weight`, 환불·변경 `cancel`·`change` 의 `identified`·`available`·`isFeeNeeded`, `isMileageAvailable`, `isSeatSelectionAvailable`. 이 둘은 참일 때만 낸다: 웹도 참일 때만 태그를 그리고, 2026-12-01 BX265 판매처 7곳 중 false 6곳은 `detail` 이 비었거나 `detail.policy.mileage`·`additionalServices` 가 null 이라 false 는 판매처가 알리지 않은 것이다)와 `detail`(상세규정)을 읽는다. 웹은 `detail` 이 비면 `tag` 가 와 있어도 아무것도 그리지 않으므로 baenggipyo 도 그때 `fare_rules` 키를 뺀다 (2026-12-01 BX265 ICN→NRT 12-17: 판매처 15곳 중 조회 주소가 있는 곳 7곳, `detail` 이 온 곳 2곳(NOL "무료 위탁수하물 1개(15kg) / 환불정보 확인필요", 내일투어). `detail` 이 빈 하나투어·롯데관광·트래블버킷·투어비스는 `tag.cancel` 이 "환불 가능·수수료 없음" 으로 와서 그대로 내면 웹에 없는 "환불가능" 이 된다). `identified` 가 참이 아니면 모름(`null`)이고, 참인데 `available`·`quantity` 중 하나라도 없으면(`available: true` 에 `quantity: null`·무게만 있어도) 웹도 "불포함" 이라 개수 0 이다. 무게는 개수가 1 이상일 때만 낸다 (웹도 그때만 무게를 그린다). 무료 기한(`cancelFeePeriod`·`changeFeePeriod`)·수수료 금액은 값을 본 적이 없어 형식을 모르고 외화일 수 있어 내지 않는다 (쿼리에서도 받지 않는다). 상세규정 표(`detail[].policy`)도 내지 않는다.
+   - 출력에 나가는 판매처 운임(광고 운임 제외) 중 조회 주소가 있는 운임마다 한 번, 같은 판매처 코드·주소는 한 번이다 (`_with_fare_rules`). 한 판매처의 운임마다 주소가 같은지는 확인하지 못했다. 다르면 같은 판매처를 여러 번 부르지만 상한은 출력한 운임 수(`--limit`)다.
+   - 판매처 목록은 이미 받은 뒤라 조회 실패로 명령을 실패시키지 않는다. 응답 상태 오류(`HTTPStatusError`)·형식 오류·GraphQL 에러는 그 판매처·주소만 건너뛰고(`판매처 운임 N개의 조건(수하물·환불)을 받지 못해 fare_rules 없이 냈습니다`), 요청 제한·전송 오류(`TransportError`, 시간 초과 포함)·요청 제한이 아닌 `BaenggipyoError`(재시도가 첫 화면을 다시 열다 난 브라우저·첫 화면 에러)는 같은 길로 더 보내도 같아 남은 조회를 멈춘다. 건너뛰는 실패가 성공 없이 연달아 3번(`MAX_FARE_RULE_FAILURES_IN_A_ROW`)이어도 멈춘다 (서버가 계속 오류를 주면 판매처·주소 쌍 수만큼 헛요청이 나가서다, 2026-12-01 리뷰). 멈춤 안내는 `요청 제한에 닿아`/`연결 오류·시간 초과로`/`브라우저 오류로`/`조회가 연달아 실패해` + `판매처 운임 N개의 조건(수하물·환불)은 받지 못했습니다` 이고, 요청 제한이면 끝에 `(N초 뒤 다시 부르면 받을 수 있습니다)`(에러의 `retry_after_seconds`)를 붙인다. 두 안내의 N 은 출력 운임 중 그 판매처·주소가 건너뛰어졌거나 아직 묻지 않은 줄의 수다 (판매처 곳 수로 세면 한 판매처의 주소 하나만 실패해도 `fare_rules` 가 붙은 줄이 있는 판매처까지 셌다, 2026-12-05 리뷰). 0 이면 내지 않는다. 첫 화면 5xx(`EntryStatusError`)는 `HTTPStatusError` 라 건너뛰는 쪽이다. 리뷰 오탐 (2026-12-01): 환불·변경의 `identified` 참·`available` 거짓·null 을 불가로 내는 것은 웹 환불·일정변경 태그와 같다.
+   - `fare_rules` 가 있는 운임의 `baggage_included` 는 위탁 수하물 개수를 따르고, 위탁 수하물을 모르면(`identified` 가 참이 아님) 검색 운임의 `baggageFeeType` 이 알려 줘도 `null` 이다. 그 운임이 대표 운임이면 맨 위 `baggage_included` 도 같은 값이다.
+     웹 근거: 국제선 상세 페이지 청크(`pages/flights/international/detail/[...routes]`, 빌드 `eN60pejOGEeIP2jtKHX1f`)의 위탁 수하물 태그 함수 `nP` 는 `detail` 이 있을 때(`hasPriceTransparency = detail.length > 0`) `tag.checked.identified` 가 참이면 `available && quantity` 일 때만 "무료 위탁수하물 N개(Wkg)", 아니면 "위탁수하물 불포함", 참이 아니면 "위탁수하물 포함여부 확인필요" 를 그리고 검색 운임의 `baggageFeeType` 은 `detail` 이 없을 때만 쓴다. 기내 수하물 `nw` 도 같은 꼴이다 (2026-12-05 확인). 리뷰 오탐 (2026-12-05): 판매처가 모를 때 검색 값을 지우는 것, `available: true`·`quantity: null` 을 불포함으로 내는 것은 이 웹 동작과 같다.
 - 판매처 이름만 필요하면 GraphQL `bookingPartners`(변수 없음, `otaId`→`expName` 26곳)로도 된다.
 
 ### 공항 검색 (`autocompleteLocations`)
@@ -296,6 +302,8 @@ GraphQL `autocompleteLocations(airportOnly: Boolean!, query: String!)`. 결과�
 - **어디든지 국제선만**: `isDomestic: false` 로 묻는다. 웹 지역 필터에는 '해외 전체' 가 없고 기본 '전체' 에 국내선이 섞이는데, 그 목록에서 국내선만 뺀 것과 같다.
   소요시간(`duration [1, 24]`)·가격(`price [10000, 3000000]`)·지도에 놓을 수 있는 곳만(`isMappable`)은 웹 기본값 그대로 보낸다.
 - **판매처 조회에 보내는 `fare`**: 웹과 같다 (오탐으로 확인). 웹 상세 번들 `_app` 모듈 99101 의 `O`·`x` 가 승객 유형마다 `promotionTotalFare` 가 0·null 이 아니면 그 값, 아니면 `totalFare` 에 인원을 곱해 더한다. 2026-11-28 TW0247 상세 화면 캡처에서 판매처 22곳의 `fare` 가 baenggipyo 가 보낸 값과 같았다 (서버는 보낸 `fare` 를 판매처 목록 `fare` 로 그대로 돌려준다).
+- **판매처 운임 조건은 판매처마다 조회**: 웹은 판매사 목록의 판매처마다 `getPriceTransparency` 를 묻고, baenggipyo 는 출력한 운임(`--limit` 개)의 판매처만 묻는다 (광고 운임·조회 주소 없는 운임 제외, 같은 판매처·주소는 1번). 묻지 않은 판매처는 `fare_rules` 키가 없을 뿐 낸 운임의 값이 어긋나지 않는다 (2026-12-01). 조회가 실패하면 명령을 실패시키지 않고 그 운임을 `fare_rules` 없이 내며 `notes` 로 알린다. 웹은 `detail` 이 빈 판매처 태그를 그리지 않아 baenggipyo 도 `fare_rules` 를 뺀다. 상세규정(`detail[].policy`)·무료 기한·수수료 금액은 내지 않는다 (웹에만 있음).
+- **도시 왕복 출도착 공항**: 웹은 왕복이면 "출도착 동일 공항 요금만 보기"(`isSameDepArrAirport: true`)를 기본으로 켜지만 baenggipyo 는 이 키를 보내지 않아 도시 왕복(`SEL`→`TYO`)에 갈 때 내린 공항과 다른 공항에서 돌아오거나(ICN→HND / NRT→ICN) 처음 떠난 공항과 다른 공항으로 돌아오는(GMP→NRT / NRT→ICN) 항공권이 섞인다. 서버의 `isSameDepArrAirport: true` 는 두 경우를 모두 뺀다 (2026-12-05 SEL→TYO 12-17/TYO→SEL 12-21 `--limit 50`: 키 없음이면 GMP→NRT / NRT→ICN 38건, `flightFilter.filter` 에 `true` 를 넣으면 0건. 최상위에 넣으면 400 이다). 서버 기본은 `false` 와 같다 (2026-12-01 SEL→TYO 12-17/TYO→SEL 12-21 `--limit 200`: 키 없음·`false` 모두 다른 공항 왕복 42건·순서 같음, `true` 면 0건). 웹 공항 필터의 그 체크박스를 끄면 웹에서도 같은 항공권이 같은 가격으로 보이고(웹 화면에서 고를 수 있는 값), 구간 공항이 `journeys` 에 그대로 나오며, 섞이면 `notes` 로 개수를 알려 사실이 어긋나지 않는다 (사용자 결정 2026-12-01: 지금처럼 섞어 내고 안내). 공항 코드 검색(`ICN`↔`NRT`)은 서버가 같은 공항 왕복만 줘 안내가 나오지 않고, 안내는 항공권의 공항 코드가 다른 왕복(`journeys` 둘)만 센다 (사용자가 고른 도시 입력 기준이 아니다).
 - **판매처 `--limit` 자르기**: 웹은 판매처 목록을 모두 같은 순서로 보여 준다. `flight` 는 `--limit` 개만 내되 대표 가격 운임(`cheapest_seller` 의 운임)과 가장 싼 운임은 늘 넣고(뒤에서부터 바꾼다. 소아·유아가 있으면 대표 운임은 성인 1인 최저라 합계 최저와 다를 수 있다) 예약 링크를 가장 싼
   운임(결제수단 조건 없는 운임 먼저)부터 붙인다. 순서는 웹과 같고 고르는 줄만 바뀌며, 낸 운임은 모두 웹 목록에 있는 것이다. 웹에는 없는 덧붙임이다.
 - **국내선 같은 날 왕복**: 웹은 고른 가는 편 도착으로 오는 편을 거르고, 배낏표는 목록을 한 번에 주어 받은 가는 편 중 가장 이른 도착으로 거른다. 기준은
@@ -318,6 +326,7 @@ GraphQL 루트 필드 이름을 쓴다 ([명명 규칙](../provider-conventions.
 | `POST /flight/domestic/searchFlights` (SSE) | `flight_domestic_search_flights` |
 | GraphQL `bookingOptions` (국제선, 사이트 오퍼레이션 이름 `getOtaList`) | `booking_options` |
 | GraphQL `bookingOptions` (국내선, searchType DOMESTIC) | `booking_options_domestic` (루트 필드가 같아 뜻으로 구분) |
+| GraphQL `getPriceTransparency` (`priceTransparency`, 국제선 판매처 운임 조건) | `price_transparency` |
 | GraphQL `bookingPartners` | `booking_partners` |
 | GraphQL `minPricesByDate` | `min_prices_by_date` |
 | GraphQL `minPricesByDestination` | `min_prices_by_destination` |
@@ -341,6 +350,7 @@ SSE 응답은 한 줄씩 읽어 마지막 이벤트만 검증하는 단계가 �
 ## 요청 제한
 
 429·차단 한계는 재지 않았다. `default_rate_limit`(1초·분당 30회·쿨다운 15분)은 그대로 둔다.
+국제선 `flight` 는 판매처 운임 조건 조회(`getPriceTransparency`)로 출력한 판매처 중 조회 주소가 있는 곳마다 요청이 1번 더 든다 (기본 `--limit 10` 에서 최대 10번, 같은 판매처·주소는 1번). 요청 제한은 요청 간격 1초에 맞춰 이 조회들도 차례로 기다리고, 한도에 닿으면 남은 조회를 멈추고 `notes` 로 알린다.
 검색 한 번이 판매처 20곳을 서버에서 부르고 수 MB 를 받으므로, 명령 하나가 검색을 여러 번 하지 않게 한다.
 
 - **첫 화면이 스스로 보낸 요청과 CORS 사전 요청(OPTIONS)도 센다.** 요청 제한 훅을 거치지 않는 이 요청들을 transport 가 `RateLimiter.record` 로 센다
@@ -354,5 +364,6 @@ SSE 응답은 한 줄씩 읽어 마지막 이벤트만 검증하는 단계가 �
 
 번들의 GraphQL 문서(`{kind:"Document",…}`)와 `searchFlights` 본문 zod 스키마가 출발점이다. 첫 화면(`https://flight.naver.com/`)이 열리고 `NNB` 쿠키가 생기는지 →
 그 페이지에서 UA·Accept-Language 를 따로 넣지 않은 `fetch` 가 200(GraphQL)·201(SSE)인지 → SSE 이벤트 구조와 완료 표시 → 캐시 조회(`initialRequest`·`version`) → `fareType` 코드 → `getOtaList` 변수 순으로 확인한다.
+`fare_rules` 가 늘 빠지거나 "운임 조건을 받지 못해" `notes` 가 이어지면 `getPriceTransparency` 문서·변수부터 본다 (매일 감시는 명령이 성공으로 끝나 이 실패를 잡지 못한다).
 `getOtaList` 문서와 변수를 만드는 함수(`otaFares` 를 채우는 곳)는 첫 화면 번들이 아니라 국제선 상세 페이지 번들
 (`_buildManifest.js` 의 `/flights/international/detail/[...routes]`)에 있다. 경로에 `[]` 가 있어 curl 은 `-g` 로 받는다.

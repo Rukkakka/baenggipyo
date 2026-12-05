@@ -21,6 +21,10 @@ class NaverGraphQLErrorModel(ResponseModel):
         dict[str, Any] | None,
         Field(description='에러 코드 등 (code: BAD_USER_INPUT, GRAPHQL_VALIDATION_FAILED …)')
     ] = None
+    path: Annotated[
+        list[str | int] | None,
+        Field(description='에러가 난 칸의 경로 (GraphQL 표준). 없으면 null')
+    ] = None
 
 
 class NaverGraphQLResponseModel(ResponseModel):
@@ -39,8 +43,17 @@ class NaverOtaActiveModel(ResponseModel):
     ] = None
 
 
+class NaverRefundPolicyModel(ResponseModel):
+    """판매처의 환불 정책 (`refundPolicy(searchType: …)`)."""
+
+    is_free_same_day_refundable: Annotated[
+        bool | None,
+        Field(description='판매처가 결제당일 무료취소를 지원하는지. 웹은 이것과 운임별 표시가 모두 참일 때만 "결제당일 무료취소" 를 보여 준다', alias='isFreeSameDayRefundable')
+    ] = None
+
+
 class NaverOtaModel(ResponseModel):
-    """판매처 하나의 운임."""
+    """판매처 하나의 운임. 국제선 `otaList`·국내선 `otaList`·`combined` 가 함께 쓴다."""
 
     ota_id: Annotated[
         str,
@@ -73,6 +86,10 @@ class NaverOtaModel(ResponseModel):
     booking_url: Annotated[
         str | None,
         Field(description='네이버를 거쳐 판매처로 가는 예약 링크 (tivan.naver.com)', alias='bookingUrl')
+    ] = None
+    refund_policy: Annotated[
+        NaverRefundPolicyModel | None,
+        Field(description='판매처의 환불 정책. 빠지거나 null 이면 모른다', alias='refundPolicy')
     ] = None
 
 

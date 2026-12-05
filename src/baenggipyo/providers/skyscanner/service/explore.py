@@ -70,7 +70,7 @@ class SkyscannerExploreResult(BaseModel):
     ]
     destinations: Annotated[
         list[SkyscannerDestination],
-        Field(description='목적지 (싼 순)')
+        Field(description='목적지 (싼 순, 가격을 모르는 도시는 맨 뒤)')
     ]
     notes: Annotated[
         list[str],
@@ -97,6 +97,7 @@ def explore(
 
     목적지를 `everywhere` 로, 결과 단위를 도시(`targetGeoLevel: city`)로 묻는다. 왕복은 같은 달의 돌아오는 구간을 하나 더 넣는다.
     광고(`ADVERT`)와 나라 단위 항목은 뺀다. `direct` 면 직항 지표 가격(`flightQuotes.direct`)을 쓰고, 없는 도시는 뺀다.
+    직항이 아니면 지표 가격이 없는 도시도 웹처럼 가격 null 로 맨 뒤에 둔다 (웹은 `flightPrice` 없는 카드를 목록 끝에 보여 준다).
     """
     # 엔티티 ID 는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다 (달은 CLI 가 검사했다)
     with built_from_response('스카이스캐너 어디든지'):
@@ -114,7 +115,7 @@ def explore(
         completed = found_status == 'complete'
     results = found.results if found else []
     destinations = []
-    # 지표 가격이 없어(--direct 면 직항 지표 가격이 없어) 뺀 도시 수. 광고·나라 항목과 달리 목적지라 notes 로 알린다
+    # 지표 가격이 없는 도시 수 (--direct 면 직항 지표 가격이 없어 뺀 수). 광고·나라 항목과 달리 목적지라 notes 로 알린다
     unpriced = 0
     for result in results:
         content = result.content
@@ -122,9 +123,11 @@ def explore(
             continue
         quotes = content.flight_quotes
         quote = (quotes.direct if direct else quotes.cheapest) if quotes else None
-        if quote is None or quote.raw_price is None:
+        priced = quote is not None and quote.raw_price is not None
+        if not priced:
             unpriced += 1
-            continue
+            if direct:
+                continue
         # 나라는 location 밖(content.parentLocation)에 온다. location 안에 오던 때의 응답도 읽는다 (2026-10-20 실측: 도시 100곳 모두 location 안은 null)
         parent = content.parent_location or content.location.parent_location
         destinations.append(SkyscannerDestination(
@@ -133,11 +136,12 @@ def explore(
             city=content.location.name,
             country=parent.name if parent else None,
             country_code=parent.sky_code if parent else None,
-            min_price_per_adult_krw=round(quote.raw_price),
-            direct=quote.direct,
+            min_price_per_adult_krw=round(quote.raw_price) if quote is not None and quote.raw_price is not None else None,
+            direct=quote.direct if quote is not None and priced else None,
             round_trip=round_trip,
         ))
-    destinations.sort(key=lambda destination: destination.min_price_per_adult_krw or 0)
+    # 가격 있는 도시는 싼 순, 가격 없는 도시(모름)는 응답 순서대로 그 뒤 (안정 정렬)
+    destinations.sort(key=lambda destination: (destination.min_price_per_adult_krw is None, destination.min_price_per_adult_krw or 0))
     # 결과마다 붙는 안내라 하나로 짧게 둔다 (docs/development/output-contract.md '항공권 출력'). sky_code 를 검색에 넣으면 요청 없이
     # AIRPORT_NOT_FOUND 와 hint 가 가니 따로 알리지 않는다. 지표 가격은 그 달 어느 날의 최저가다. 인천→제주 26,928원은 11/9·11/23 같은 날의
     # 값이고 11/15 는 315,865원이었다 (2026-10-20 실측 달력). 스카이스캐너 calendar 는 편도만 돼 왕복은 날짜를 찾는 명령이 없다
@@ -148,11 +152,23 @@ def explore(
     notes = [f'이 가격은 실시간이 아닌 추정가이고, 날짜를 주지 않아 그 기간 어느 날의 최저가라 다른 날은 몇 배 비쌀 수 있습니다. {find_dates}']
     if not completed:
         notes.append(f'{stopped_early(stopped)} 받은 데까지만 보여 줍니다. 더 싼 목적지가 빠졌을 수 있습니다')
-    if unpriced:
-        notes.append(f"{'직항 ' if direct else ''}지표 가격이 없는 도시 {unpriced}곳은 뺐습니다")
-    if len(destinations) > limit:
-        notes.append(f'도시 {len(destinations)}곳 중 싼 순 {limit}곳만 보여 줍니다 (--limit 최대 {EXPLORE_MAX_LIMIT})')
     shown = destinations[:limit]
+    if unpriced and direct:
+        notes.append(f'직항 지표 가격이 없는 도시 {unpriced}곳은 뺐습니다')
+    elif unpriced:
+        # 가격 없는 도시는 맨 뒤라 --limit 에 먼저 잘린다. 출력에 보이는 null 줄 수로 알린다
+        shown_unpriced = sum(1 for destination in shown if destination.min_price_per_adult_krw is None)
+        late = '' if completed else ' (검색이 덜 끝나 아직 못 받은 가격일 수 있습니다)'
+        if shown_unpriced == 0:
+            notes.append(f'지표 가격이 없는 도시 {unpriced}곳은 맨 뒤라 --limit 에 잘렸습니다{late}')
+        else:
+            cut = f' 나머지 {unpriced - shown_unpriced}곳은 --limit 에 잘렸습니다' if shown_unpriced < unpriced else ''
+            if completed:
+                notes.append(f'지표 가격이 없는 도시 {shown_unpriced}곳은 웹처럼 맨 뒤에 두었습니다 (min_price_per_adult_krw 가 null){cut}')
+            else:
+                notes.append(f'지표 가격이 없는 도시 {shown_unpriced}곳은 맨 뒤에 두었습니다 (min_price_per_adult_krw 가 null. 검색이 덜 끝나 아직 못 받은 가격일 수 있습니다){cut}')
+    if len(destinations) > limit:
+        notes.append(f'도시 {len(destinations)}곳 중 앞 {limit}곳만 보여 줍니다 (싼 순, 가격을 모르는 도시는 맨 뒤. --limit 최대 {EXPLORE_MAX_LIMIT})')
     return SkyscannerExploreResult(
         origin=origin.code,
         trip_type='왕복' if round_trip else '편도',
