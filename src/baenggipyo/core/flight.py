@@ -765,7 +765,7 @@ class Destination(FlightModel):
     ] = None
     min_price_per_adult_krw: Annotated[
         int | None,
-        Field(description='성인 1명 최저가 (원, 추정가). 왕복이면 왕복 합계')
+        Field(description='성인 1명 최저가 (원, 추정가). 왕복이면 왕복 합계. 가격을 모르면 null (스카이스캐너 explore 는 지표 가격이 없는 도시를 맨 뒤에 null 로 낸다)')
     ] = None
     direct: Annotated[
         bool | None,

@@ -212,7 +212,7 @@ def explore_command(
     ] = EXPLORE_DEFAULT_LIMIT,
     pretty: PrettyOption = None,
 ) -> None:
-    """어디든지: 도시별 최저가를 싼 순으로, 국내 포함 (요청 2회: 공항 해석 + 조회). 지표 가격(추정가)이고 날짜는 주지 않는다.
+    """어디든지: 도시별 최저가를 싼 순으로 (가격을 모르는 도시는 맨 뒤), 국내 포함 (요청 2회: 공항 해석 + 조회). 지표 가격(추정가)이고 날짜는 주지 않는다.
 
     가격(min_price_per_adult_krw)은 성인 1명 기준이고, --round-trip 이면 왕복 합계다.
 
