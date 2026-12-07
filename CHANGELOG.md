@@ -5,6 +5,8 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-07
+
 ### ⚠️ 호환 깨짐
 
 - 모든 조회 명령이 Chromium 이 있어야 돈다. 업데이트한 뒤 `baenggipyo install-browser` 를 한 번 실행한다. 안 하면 `BROWSER_UNAVAILABLE` 에러가 난다
