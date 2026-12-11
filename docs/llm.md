@@ -24,6 +24,7 @@
 - 판매처별 가격·예약 링크: `<소스> flight <id>`
 - 날짜별 최저가(추정가): `<소스> calendar <출발> <도착> --month YYYY-MM` (왕복은 네이버 `--trip-days N`)
 - 목적지 미정(어디든지, 추정가): `<소스> explore <출발> --month YYYY-MM`
+- 가격 변동(지난 60일, 네이버 국제선만): `naver price-history <출발> <도착> --depart YYYY-MM-DD [--return YYYY-MM-DD]`
 - 공항 후보: `<소스> search airports <이름>` (후보를 사용자에게 보여 줄 때만)
 - 요청 제한 상태: `baenggipyo limits` (요청 없음)
 - 처음 한 번(업데이트한 뒤에도 한 번): `baenggipyo install-browser`. 요청에 쓰는 Chromium 을 받는다 (수백 MB). 안 했으면 조회가 `BROWSER_UNAVAILABLE` 로 멈춘다. 조회 명령은 브라우저를 띄우느라 몇 초 더 걸린다
@@ -76,6 +77,10 @@
 - 국제선 `flight` 의 판매처 운임에는 `same_day_free_cancel: true`(네이버가 "결제당일 무료취소" 로 표시, 국내선도. 키가 없으면 표시가 없다는 뜻이지 안 된다는 뜻이 아니다)와 `fare_rules`(판매처가 알린 위탁·기내 수하물·환불·변경 조건, 판매처가 줄 때만 키가 있다. `null` 은 판매처가 확인하지 않은 것이라 가능·불가로 말하지 않는다)가 붙는다. `fare_rules` 조회로 `flight` 요청이 많아야 출력 운임 수(`--limit`)만큼 늘고, 실패하면 그 운임만 `fare_rules` 없이 나오며 `notes` 로 알린다.
 - 도시 왕복(`SEL`→`TYO` 등) `search flights` 에는 갈 때 내린 공항과 다른 공항에서 돌아오거나 처음 떠난 공항과 다른 공항으로 돌아오는 항공권이 섞일 수 있다 (`notes` 로 알린다). 사용자에게 보여 줄 때 `journeys` 의 공항 코드를 확인한다.
 - `--trip-days` 는 가는 날과 오는 날을 모두 센다 (3박 4일 = 4).
+- `search flights`·`flight` 여정의 `stops` 는 갈아타지 않고 중간 공항에 내렸다 뜨는 경유(구간의 `technical_stops`)도 센다. 웹 "경유 N" 과 같다. 다만 `--direct` 는 웹 "직항만" 처럼 그런 편도 직항(`stops: 0`)으로 주니, 내렸다 뜨는 편까지 빼려면 `--stops 0` 을 쓴다. `calendar`·`explore` 의 `stops` 는 그런 경유를 세지 않아 더 적을 수 있다.
+- 국제선 `search flights` 만 `--stops`·`--max-duration`·`--min-price`·`--max-price`·`--same-airline`·`--desc`·오는 편 정렬(`--sort 오는편출발시각`)이 된다. 국내선에 주면 `INVALID_ARGUMENT` 다. `--max-price` 를 걸면 네이버가 상한을 넘는 판매처 운임을 빼 `seller_count` 가 상한 안의 판매처 수다 (모든 판매처는 `flight`). `tags` 는 웹 배지이고, `flight` 의 `overseas_seller: true` 는 웹이 "해외업체" 로 표시하는 판매처다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#2-search-flights--항공권-찾기)
+- `calendar --depart YYYY-MM-DD` 는 가는 날이 정해졌을 때 오는 날별 왕복 최저가, `--anytime` 은 달이 미정일 때 약 1년 중 싼 순이다. 날마다 `airline_codes`·`stops` 가 붙는다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#4-calendar--날짜별-최저가)
+- `price-history` 의 `days[].date` 는 여행 날짜가 아니라 그 일정을 검색한 날이고, 값은 그날의 최저가라 지금 살 수 있는 가격이 아니다. 지금 가격은 `search flights` 로 보고 평소보다 싼지 견줄 때만 쓴다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#6-price-history--가격-변동)
 - `explore` 는 나라가 정해졌으면 `--country JP` 로 거른다 (ISO 코드라 영국은 `GB`). 목적지마다 날짜는 그 달(`--month` 가 없으면 여러 달)에서 가장 싼 하루라, 기간이 정해졌으면 `--month` 를 주고, 기간이 그 달 일부("12월 둘째 주")면 날짜가 기간 밖인 목적지도 빼지 말고 `calendar` 로 그 기간 가격을 본다.
 
 ## 스카이스캐너

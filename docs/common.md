@@ -50,8 +50,8 @@
 | `seller_count`, `cheapest_seller`, `baggage_included` | 판매처 수(판매처 여러 곳에서 따로 예약하는 조합은 하나), 대표 가격의 판매처, 위탁 수하물 포함 여부 |
 | 상세 `offers[]` | 판매처마다 `seller`, `seller_type`, `total_price_krw`, `price_per_adult_krw`, `fare_name`, `baggage_included`, 예약 `url` |
 | 공항 후보 (`search airports`) | `code`, `type`(`공항`·`도시`), `name`, `city`, `country`, `airports`(도시만), `domestic`, `near`·`distance_km`(스카이스캐너가 보여 주는 근처 공항만. 근처 공항이 아닌 후보는 키 없음, 근처 공항인데 기준 장소 이름·거리를 모르면 `null`) |
-| 달력 (`calendar` 의 `days[]`, 날짜 순) | `date`, `return_date`(왕복만), `min_price_per_adult_krw`(성인 1명 추정가, 왕복이면 왕복 합계). 결과 맨 위 `cheapest_days` 에 같은 모양으로 싼 순 3일 (같은 값이면 이른 날 먼저) |
-| 어디든지 (`explore` 의 `destinations[]`) | `code`(IATA, 스카이스캐너는 주지 않아 null), `city`, `country`, `country_code`, `min_price_per_adult_krw`(성인 1명 추정가, 왕복이면 왕복 합계. 가격을 모르면 `null`), `direct`, `departure_date`, `return_date`(왕복만) |
+| 달력 (`calendar` 의 `days[]`, 날짜 순. 네이버 `--depart` 는 오는 날 순, `--anytime` 은 싼 순) | `date`, `return_date`(왕복만), `min_price_per_adult_krw`(성인 1명 추정가, 왕복이면 왕복 합계), `airline_codes`·`stops`(그날 최저가 항공편의 항공사 코드·경유 횟수. 네이버만, 스카이스캐너는 키 없음). 결과 맨 위 `cheapest_days` 에 같은 모양으로 싼 순 3일 (같은 값이면 이른 날 먼저) |
+| 어디든지 (`explore` 의 `destinations[]`) | `code`(IATA, 스카이스캐너는 주지 않아 null), `city`, `country`, `country_code`, `min_price_per_adult_krw`(성인 1명 추정가, 왕복이면 왕복 합계. 가격을 모르면 `null`), `direct`, `departure_date`, `return_date`(왕복만), `stops`·`origin_airport`·`airline_codes`·`duration_minutes`(그 최저가 항공편의 경유 횟수·출발 공항·항공사 코드·소요 시간. 네이버만, 스카이스캐너는 키 없음) |
 
 소스에만 있는 필드(네이버 `card_discount_*`·`regular_*` 등)는 소스 문서에 있다. `regular_*` 는 할인이 없으면 키가 없고, 할인가를 썼는데 정가를 모르면 `null` 이다.
 
@@ -72,7 +72,8 @@
 - 비행 구간(`segments[]`)의 공항·시각·소요 시간·기종·항공사 코드. `airline`·`flight_number`, 코드셰어면 `operating_airline` 만 남는다
   (직항이면 공항·시각이 여정과 똑같고, 경유편은 `stopover_airports` 로 경유지를 본다). 편명이 `null` 이면 `airline_code` 를, 운항 항공사 이름이
   `null` 이면 `operating_airline_code` 를 남긴다. 공항을 옮겨 갈아타면(베이징 다싱에 내려 수도공항에서 탑승) `stopover_airports` 에는 내리는
-  공항만 있으므로, 그 앞 구간의 `arrival_airport` 와 뒤 구간의 `departure_airport` 를 남긴다
+  공항만 있으므로, 그 앞 구간의 `arrival_airport` 와 뒤 구간의 `departure_airport` 를 남긴다. 네이버는 한 구간 안에서 갈아타지 않고 내렸다 뜨는 공항도
+  `stops`·`stopover_airports` 에 넣고 그 구간의 `technical_stops` 로 알린다 (요약에서도 남는다. 스카이스캐너는 채우지 않아 키가 없다)
 - 네이버 국내선 편의 `direction` (왕복은 `legs[].direction` 에 있고, 편도는 늘 가는 편이다)
 
 뺀 값(구간별 시각으로 보는 경유 대기 시간, 기종 등)이 필요하면 `--full` 로 다시 찾는다. 2026-10-20 인천→간사이 편도 10건이 `--full` 9,676자, 기본

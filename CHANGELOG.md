@@ -5,6 +5,20 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 
 ## Unreleased
 
+### 추가
+
+- 네이버 `price-history` 명령 (국제선 편도·왕복): 같은 일정의 지난 60일 날짜별 최저가와 평균 (웹 "항공권 가격 변동 그래프"). 날짜는 여행 날짜가 아니라 그 일정을 검색한 날이고 지금 살 수 있는 가격이 아니다 (#211)
+- 네이버 국제선 `search flights` 의 `--stops`(경유 횟수 0·1·2)·`--max-duration`(구간마다 소요시간 상한)·`--min-price`·`--max-price`(성인 1인 가격대)·`--same-airline`(모든 구간 같은 항공사)·`--desc`(내림차순) 옵션과 `--sort` 의 `오는편출발시각`(`return_departure`)·`오는편소요시간`(`return_duration`, 왕복만) 값. 모두 네이버 서버가 건다. 국내선에 주면 `INVALID_ARGUMENT` 다. 결과가 없을 때의 안내도 이 조건을 말한다. `--max-price` 를 걸면 네이버가 상한을 넘는 판매처 운임을 빼 `seller_count` 가 상한 안의 판매처 수이고 `notes` 로 알린다 (#212)
+- 네이버 국제선 `search flights` 의 `tags`: 네이버 웹이 항공권에 붙이는 배지(`예약 많은`·`많이 찾는`·`최저가`·`직항 최저가`·`최단 비행시간`). 배지가 있을 때만 키가 있다 (#213)
+- 네이버 국제선 `segments[].technical_stops`(`airport`, `duration_minutes`): 한 구간 안에서 갈아타지 않고 내렸다 뜨는 경유. 있을 때만 키가 있고 `--brief` 에서도 남는다 (#214)
+- 네이버 국제선 `flight` 판매처 운임의 `overseas_seller`(웹이 "해외업체" 로 표시하는 판매처)와 해외업체일 때만 있는 `korean_website`·`korean_cs`(한국어 사이트·고객센터 운영) (#213)
+- 네이버 `calendar` 의 `--depart YYYY-MM-DD`(가는 날을 정하고 오는 날별 왕복 최저가)·`--anytime`(달을 정하지 않고 약 1년 중 싼 순)·`--limit`(`--anytime` 의 날 수, 기본 20·최대 100)과 날마다 붙는 `airline_codes`·`stops` (#215)
+- 네이버 `explore` 목적지마다 `stops`·`origin_airport`·`airline_codes`·`duration_minutes` (#215)
+
+### 수정
+
+- 네이버 국제선 `stops`·`stopover_airports` 가 한 구간 안에서 갈아타지 않고 내렸다 뜨는 경유도 세어 웹 "경유 N" 과 같아졌다. 전에는 구간 수 - 1 로 세어 웹보다 적었으므로 `stops` 가 전보다 커질 수 있고 `stopover_airports` 에 공항이 더 들어간다 (#214)
+
 ## 0.9.0 — 2026-12-07
 
 ### ⚠️ 호환 깨짐
