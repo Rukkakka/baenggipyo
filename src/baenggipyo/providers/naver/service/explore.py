@@ -7,6 +7,7 @@ from baenggipyo.core.flight import (
     FlightModel,
     TripType,
     compact_date,
+    seconds_to_minutes,
 )
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
@@ -15,7 +16,7 @@ from baenggipyo.providers.naver.api.request.explore import (
 )
 from baenggipyo.providers.naver.service.common import (
     ESTIMATE_NOTE,
-    unwrap_graphql,
+    unwrap_graphql_list,
 )
 
 from typing import Annotated
@@ -29,6 +30,9 @@ EXPLORE_MAX_LIMIT: int = 100
 # 서울 12월 4일 왕복은 505곳(24시간 넘는 란저우·시닝, 지도에 없는 베이징 다싱 포함), 넣으면 웹과 같은 379곳
 WEB_DURATION_HOURS: list[int] = [1, 24]
 WEB_PRICE_RANGE_KRW: list[int] = [10000, 3000000]
+# 목적지별 최저가에 덧붙여 받는 칸 (출발 공항·항공사 코드·소요시간). 이 칸에서만 GraphQL 에러가 나면 그 값을 null 로 두고 목적지는 낸다
+# (`unwrap_graphql_list`). `stops` 는 `direct` 를 정하는 칸이라 넣지 않는다
+EXPLORE_OPTIONAL_FIELDS: frozenset[str] = frozenset({'origin', 'airlineCodes', 'duration'})
 
 
 def _man_won(amount_krw: int) -> str:
@@ -119,8 +123,14 @@ def explore(
             is_mappable=True,
         )
     response = client.run_request_min_prices_by_destination(payload)
-    data = unwrap_graphql(response, response.data, '어디든지')
-    found = data.min_prices_by_destination or []
+    listed = unwrap_graphql_list(
+        response,
+        response.data,
+        lambda data: data.min_prices_by_destination,
+        '어디든지',
+        EXPLORE_OPTIONAL_FIELDS,
+    )
+    found = listed or []
     rows = sorted((row for row in found if row.min_price is not None), key=lambda row: row.min_price or 0)
     destinations = [
         Destination(
@@ -129,6 +139,10 @@ def explore(
             country_code=row.country_code,
             min_price_per_adult_krw=row.min_price,
             direct=row.stops == 0 if row.stops is not None else None,
+            stops=row.stops,
+            origin_airport=row.origin.airport_code if row.origin else None,
+            airline_codes=row.airline_codes,
+            duration_minutes=seconds_to_minutes(row.duration),
             departure_date=compact_date(row.departure_date),
             return_date=compact_date(row.return_date),
             round_trip=round_trip,

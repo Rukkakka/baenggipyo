@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+from collections.abc import Callable
 from urllib.parse import urlencode
 
 from pydantic import (
@@ -49,6 +50,7 @@ from typing import (
 
 
 T = TypeVar('T')
+DataT = TypeVar('DataT')
 ItineraryT = TypeVar('ItineraryT', bound='NaverItinerary')
 
 logger = logging.getLogger(__name__)
@@ -213,6 +215,27 @@ def unwrap_graphql(
             hint='네이버 항공권 API 가 바뀌었을 수 있습니다. 스카이스캐너를 쓰거나 baenggipyo 를 업데이트하세요',
         )
     return value
+
+
+def unwrap_graphql_list(
+    response: NaverGraphQLResponseModel,
+    data: DataT | None,
+    pick: Callable[[DataT], T | None],
+    what: str,
+    optional_fields: frozenset[str],
+) -> T | None:
+    """덧붙인 칸을 받는 목록 응답(`data`)에서 목록을 `pick` 으로 꺼낸다 (달력·어디든지). 에러가 없으면 목록만 null 이어도 그대로 `None`(빈 결과)이다.
+
+    에러가 있거나 `data` 가 없을 때만 `unwrap_graphql` 로 가린다: 덧붙인 칸의 에러는 목록이 왔을 때만 넘기고, 목록째 null 이면
+    (null 이 될 수 없는 칸의 에러가 위로 올라온 것) 던진다.
+
+    Raises:
+        BaenggipyoError: `unwrap_graphql` 과 같다 (`UPSTREAM_ERROR`).
+    """
+    value = pick(data) if data is not None else None
+    if not response.errors and data is not None:
+        return value
+    return unwrap_graphql(response, value, what, optional_fields)
 
 
 REFUND_MARK_MISSING_NOTE = '결제당일 무료취소 표시를 받지 못해 same_day_free_cancel 없이 냈습니다'

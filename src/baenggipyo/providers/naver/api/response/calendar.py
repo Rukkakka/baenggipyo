@@ -25,6 +25,14 @@ class NaverMinPriceByDateModel(ResponseModel):
         str | None,
         Field(description='OW 또는 RT', alias='tripType')
     ] = None
+    airline_codes: Annotated[
+        list[str] | None,
+        Field(description='그날 최저가 항공편의 항공사 IATA 코드', alias='airlineCodes')
+    ] = None
+    stops: Annotated[
+        int | None,
+        Field(description='그날 최저가 항공편의 경유 횟수')
+    ] = None
 
 
 class NaverMinPricesByDateDataModel(ResponseModel):
