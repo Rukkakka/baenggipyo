@@ -134,7 +134,7 @@ CARD_ONLY_MISSING_HINT: str = (
 
 NO_RESULT_NOTE: str = (
     '조건에 맞는 항공권이 없습니다 (매진인지, 운항하지 않는지, 판매처가 결과를 주지 않았는지는 알 수 없습니다). '
-    '잠시 뒤 같은 조건으로 다시 찾거나, 직항·항공사·시각대·좌석 등급 조건이나 날짜를 바꿔 찾아 보세요'
+    '잠시 뒤 같은 조건으로 다시 찾거나, 직항·경유 횟수·항공사·시각대·소요시간·가격대·좌석 등급 조건이나 날짜를 바꿔 찾아 보세요'
 )
 
 
@@ -392,6 +392,7 @@ def _search_payload(
     initial: bool,
     version: int | None = None,
     selected: list[str] | None = None,
+    descending: bool = False,
 ) -> NaverFlightInternationalSearchFlightsRequestPayloadModel:
     # 웹의 카드혜택 끔/켬. 웹은 검색 요청에 hasCardBenefit 를 늘 넣어 보내고 기본은 true 다 (_app 번들 hasCardBenefitFilter 기본 true,
     # 662 청크 hasCardBenefit:D). 2026-11-27 ICN↔NRT 40건: 켜면 카드 운임이 40건 모두 오고 순서가 카드 할인가 기준, 끄면 0건이고
@@ -402,8 +403,24 @@ def _search_payload(
     leg_hours = conditions.leg_hours(len(legs))
     if any(leg_hours):
         flight_filter['departureTime'] = [hour_slots(hours) for hours in leg_hours]
+    # 서버 필터 (2026-12-05 실측): viaCount 는 숨은 경유도 센다(2 는 2회 이상), flightDurationSeconds 는 구간마다 상한 초, minFare 는 성인 1인 모든 결제수단
+    # 운임 기준 {min, max}(한쪽만 줘도 됨), isSameAirlines 는 모든 구간 항공사가 같은 항공권만. 준 조건만 보낸다
+    if conditions.stop_counts:
+        flight_filter['viaCount'] = conditions.stop_counts
+    if conditions.max_duration_minutes is not None:
+        flight_filter['flightDurationSeconds'] = [conditions.max_duration_minutes * 60] * len(legs)
+    if conditions.min_price_krw is not None or conditions.max_price_krw is not None:
+        fare_range: dict[str, int] = {}
+        if conditions.min_price_krw is not None:
+            fare_range['min'] = conditions.min_price_krw
+        if conditions.max_price_krw is not None:
+            fare_range['max'] = conditions.max_price_krw
+        flight_filter['minFare'] = fare_range
+    if conditions.same_airline:
+        flight_filter['isSameAirlines'] = True
     if selected:
         flight_filter['selectedItineraries'] = selected
+    direction = -1 if descending else 1
     return NaverFlightInternationalSearchFlightsRequestPayloadModel(
         trip_type=TRIP_CODE_BY_TYPE[trip_type_of(legs)],
         seat_class=SEAT_CLASS_BY_CABIN[conditions.cabin],
@@ -423,7 +440,7 @@ def _search_payload(
             )
             for leg in legs
         ],
-        flight_filter=NaverFlightFilterModel(filter=flight_filter, limit=limit, sort=SORT_BY_LABEL[sort]),
+        flight_filter=NaverFlightFilterModel(filter=flight_filter, limit=limit, sort={key: value * direction for key, value in SORT_BY_LABEL[sort].items()}),
     )
 
 
@@ -454,20 +471,27 @@ def search_flights(
     conditions: NaverFlightConditions | None = None,
     sort: NaverFlightSort = '가격',
     limit: int = DEFAULT_LIMIT,
+    descending: bool = False,
 ) -> NaverFlightSearchResult[NaverItinerary]:
     """편도·왕복·다구간 항공권을 찾는다 (판매처 이름 1회 + 검색 SSE 1회, 10~20초).
 
-    서버가 건 조건(직항·좌석·항공사)은 다시 거르지 않는다. 대표 가격은 모든 결제수단 운임(A01) 최저가다. 가격순은 서버가 세운
+    서버가 건 조건(직항·경유 횟수·좌석·항공사·소요시간·가격대)은 다시 거르지 않는다. `descending` 이면 서버 정렬을 내림차순으로 세운다 (합계 순은 안 된다). 대표 가격은 모든 결제수단 운임(A01) 최저가다. 가격순은 서버가 세운
     순서 그대로다 (`conditions.card_benefit` 이 꺼져 있으면 웹 카드혜택 끔과 같고 웹 기본은 켬이다). 합계 순만 `limit` 의 `PRICE_SORT_FETCH_FACTOR` 배를
     받아 모든 승객 합계로 다시 세운 뒤 자른다.
     """
+    if sort == '합계' and descending:
+        raise BaenggipyoError(
+            code='INVALID_ARGUMENT',
+            message='합계 순은 내림차순으로 세울 수 없습니다',
+            hint='--desc 를 빼거나 --sort 가격 --desc 를 쓰세요',
+        )
     conditions = conditions or NaverFlightConditions()
     # 성인만이고 카드혜택 끔이면 서버 가격순(할인 반영 성인 1인)이 합계 순서와 같아 더 받지 않는다 (2026-11-27 실측, 개발 가이드 정렬 항목)
     total_resort = sort == '합계' and bool(conditions.children or conditions.infants or conditions.card_benefit)
     fetch_limit = limit * PRICE_SORT_FETCH_FACTOR if total_resort else limit
     # 공항·도시 코드는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다 (flight 는 ID 에서 만들어 입력 오류가 맞으니 감싸지 않는다)
     with built_from_response('네이버 항공권 검색'):
-        payload = _search_payload(legs, conditions, sort=sort, limit=fetch_limit, initial=True)
+        payload = _search_payload(legs, conditions, sort=sort, limit=fetch_limit, initial=True, descending=descending)
     partners = partner_names(client)
     event = client.run_request_flight_international_search_flights(payload)
     status = event.status or NaverSearchStatusModel()
@@ -499,7 +523,21 @@ def search_flights(
     results = results[:limit]
     no_general = [itinerary for itinerary in results if itinerary.price_per_adult_krw is None]
     card_only = sum(1 for itinerary in no_general if itinerary.card_discount_price_per_adult_krw is not None)
-    if card_only:
+    # 가격 상한(minFare.max)을 걸면 서버가 항공권을 고를 뿐 아니라 항공권 안에서 상한을 넘는 판매처 운임도 뺀다 (2026-12-05 인천↔나리타
+    # --max-price 480000: 판매처 23곳이던 항공권이 1곳으로 왔고, --card 를 함께 주면 모든 결제수단 운임 499,200원이 빠져 카드 할인 운임
+    # 475,000원만 남았다). 하한은 항공권만 고른다 (--min-price 476000: 판매처 수 그대로). 그래서 상한을 걸었을 때는 판매처 수와 '카드로만 살 수 있다' 를 다르게 알린다
+    capped = conditions.max_price_krw is not None
+    if capped and results:
+        notes.append(
+            '가격 상한(--max-price)을 걸면 네이버가 상한을 넘는 판매처 운임을 빼고 줍니다. seller_count 는 상한 안의 판매처 수입니다. '
+            '모든 판매처는 flight 로 확인하세요'
+        )
+    if card_only and capped:
+        notes.append(
+            f'대표 가격이 null 인 항공권 {card_only}개는 가격 상한 안에 card_discount_* 의 카드 할인 운임만 있습니다. '
+            '모든 결제수단 운임은 상한을 넘어 빠졌을 수 있으니 flight 에 --card 를 줘서 확인하세요 (주지 않으면 카드 운임을 받지 않습니다)'
+        )
+    elif card_only:
         notes.append(
             f'모든 결제수단으로 살 수 있는 운임이 없는 항공권 {card_only}개는 대표 가격이 null 입니다. '
             'card_discount_* 의 결제수단으로만 살 수 있습니다. flight 로 볼 때도 --card 를 주세요 (주지 않으면 카드 운임을 받지 않아 찾지 못합니다)'

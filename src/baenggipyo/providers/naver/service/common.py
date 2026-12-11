@@ -230,17 +230,21 @@ def no_sellers_error(fare_count: int, what: str) -> BaenggipyoError:
     )
 
 
-NaverFlightSort = Literal['가격', '출발시각', '소요시간', '합계']
+NaverFlightSort = Literal['가격', '출발시각', '소요시간', '합계', '오는편출발시각', '오는편소요시간']
 
 # 서버 정렬 키. 모두 서버가 적용한다 (2026-10-11 실측 ICN→NRT: departureTime 은 출발 시각순, departureDurationSecond 는 소요
 # 시간순이고 같으면 가격순). 그래서 받은 순서를 그대로 쓴다. 가격순(adultMinFare)도 검색에 hasCardBenefit false 를 보내면 서버가
 # 모든 결제수단 운임의 할인 반영 성인 1인 운임 순으로 세워 웹과 같다 (2026-11-27 ICN↔NRT 40건). '합계' 는 서버 가격순으로
-# 받아(PRICE_SORT_FETCH_FACTOR 배) 소아·유아까지 모든 승객 합계로 국제선 search_flights 가 다시 세운다
+# 받아(PRICE_SORT_FETCH_FACTOR 배) 소아·유아까지 모든 승객 합계로 국제선 search_flights 가 다시 세운다. 오는 편 정렬(returnTime·
+# returnDurationSecond)도 서버가 적용한다 (2026-12-05 인천↔나리타: returnTime -1 은 오는 편 출발 20:25·20:00·13:00 늦은 순, 1 은 07:10 … 이른 순,
+# returnDurationSecond 1 은 12건 모두 오는 편 9000초(그 검색의 최단), adultMinFare -1 은 6,277,200·3,564,500 … 높은 순). 방향은 1 오름·-1 내림이다
 SORT_BY_LABEL: dict[NaverFlightSort, dict[str, int]] = {
     '가격': {'adultMinFare': 1},
     '출발시각': {'departureTime': 1},
     '소요시간': {'departureDurationSecond': 1},
     '합계': {'adultMinFare': 1},
+    '오는편출발시각': {'returnTime': 1},
+    '오는편소요시간': {'returnDurationSecond': 1},
 }
 FLIGHT_SORTS: tuple[NaverFlightSort, ...] = tuple(SORT_BY_LABEL)
 
@@ -271,7 +275,7 @@ PARTNER_NAMES_TTL_SECONDS: float = 86400.0
 
 
 class NaverFlightConditions(FlightConditions):
-    """네이버 검색 조건. 직항·항공사는 서버 필터로 보낸다."""
+    """네이버 검색 조건. 직항·경유 횟수·항공사·소요시간·가격대·같은 항공사는 서버 필터로 보낸다."""
 
     card_benefit: Annotated[
         bool,
@@ -280,6 +284,26 @@ class NaverFlightConditions(FlightConditions):
     all_cabins: Annotated[
         bool,
         Field(description='국내선에서 좌석 등급을 거르지 않는지 (웹 기본 전체). true 면 cabin 은 쓰지 않는다. 국제선은 늘 false')
+    ] = False
+    stop_counts: Annotated[
+        list[int],
+        Field(description='서버가 거르는 경유 횟수 (0·1·2, 2 는 2회 이상, 숨은 경유도 센다). 비면 거르지 않는다. 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = []
+    max_duration_minutes: Annotated[
+        int | None,
+        Field(description='구간마다 소요시간 상한 (분, 경유 대기 포함). 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = None
+    min_price_krw: Annotated[
+        int | None,
+        Field(description='성인 1인 가격 하한 (원). 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = None
+    max_price_krw: Annotated[
+        int | None,
+        Field(description='성인 1인 가격 상한 (원). 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = None
+    same_airline: Annotated[
+        bool,
+        Field(description='모든 구간의 항공사가 같은 항공권만 (웹 "동일한 항공사 조합만 보기"). 국제선만, 항공권 ID 에는 담지 않는다')
     ] = False
 
 

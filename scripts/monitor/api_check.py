@@ -37,6 +37,7 @@ class Step:
             첫 항공권 ID), `{return_id}`(바로 앞 네이버 국내선 왕복 검색의 오는 편 첫 ID)를 채운다.
         hours: `--depart-time`·`--return-time` 으로 건 출발 시각대 (시작 시, 끝 시). 차례로 첫·둘째 구간이고, 결과가 모두 그 안이어야 정상이다.
         same_day: 같은 날 왕복이면 오는 편이 모두 가는 편 중 가장 이른 도착 뒤에 떠나야 정상이다.
+        stops: `--stops` 로 건 경유 횟수. 결과의 모든 여정이 그 횟수여야 정상이다.
     """
 
     label: str
@@ -44,6 +45,7 @@ class Step:
     args: tuple[str, ...]
     hours: tuple[tuple[int, int], ...] = ()
     same_day: bool = False
+    stops: int | None = None
 
 
 DAYS_AHEAD: int = 30
@@ -82,6 +84,10 @@ GROUPS: dict[str, tuple[Step, ...]] = {
              ('GMP', 'CJU', '--depart', '{depart}', '--return', '{depart}', '--sort', '출발시각', '--limit', '5', '--brief'), same_day=True),
         Step('국제선 달력 인천→도쿄', ('naver', 'calendar'), ('ICN', 'NRT', '--month', '{month}')),
         Step('국내선 달력 김포→제주', ('naver', 'calendar'), ('GMP', 'CJU', '--month', '{month}')),
+        # 경유 횟수도 네이버 서버 필터다 (filter.viaCount). 키가 바뀌어 무시되면 가격순 앞의 직항이 그대로 나와 위 검색으로는 모른다.
+        # 새 서버 필터(소요시간·가격대·같은 항공사) 가운데 결과로 가장 또렷이 가려지는 하나만 부른다
+        Step('국제선 검색 1회 경유만 인천→도쿄', ('naver', 'search', 'flights'),
+             ('ICN', 'NRT', '--depart', '{depart}', '--stops', '1', '--limit', '5', '--brief'), stops=1),
         # 네이버 어디든지는 국제선 목적지만 준다
         Step('어디든지 인천 출발', ('naver', 'explore'), ('ICN', '--limit', '5')),
     ),
@@ -219,6 +225,18 @@ def _outside_hours(data: dict[str, object], hours: tuple[tuple[int, int], ...]) 
     return outside
 
 
+def _wrong_stops(data: dict[str, object], stops: int) -> int:
+    """경유 횟수가 `stops` 가 아닌 여정이 든 항공권 수. 경유 횟수를 못 읽는 여정은 세지 않는다."""
+    wrong = 0
+    for items in _directions(data):
+        for item in items:
+            journeys = item.get('journeys') if isinstance(item, dict) else None
+            counts = [journey.get('stops') for journey in (journeys if isinstance(journeys, list) else []) if isinstance(journey, dict)]
+            if any(isinstance(count, int) and count != stops for count in counts):
+                wrong += 1
+    return wrong
+
+
 def _early_returns(data: dict[str, object]) -> int:
     """같은 날 왕복에서 가는 편 중 가장 이른 도착보다 먼저 떠나는 오는 편 수. 방향이 둘이 아니거나 가는 편 도착 시각이 없으면 0.
 
@@ -270,6 +288,9 @@ def _run_step(step: Step, values: dict[str, str]) -> tuple[str, str, dict[str, o
         early = _early_returns(data) if step.same_day else 0
         if early:
             return BROKEN, f'가는 편 도착 전에 떠나는 오는 편 {early}건 (같은 날 왕복 필터가 무시됨)', data
+        wrong = _wrong_stops(data, step.stops) if step.stops is not None else 0
+        if wrong:
+            return BROKEN, f'경유 횟수가 {step.stops}회가 아닌 항공권 {wrong}건 (경유 횟수 필터가 무시됨)', data
         if count:
             return OK, f'{count}건', data
         notes = data.get('notes')
