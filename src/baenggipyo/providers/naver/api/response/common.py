@@ -91,6 +91,18 @@ class NaverOtaModel(ResponseModel):
         NaverRefundPolicyModel | None,
         Field(description='판매처의 환불 정책. 빠지거나 null 이면 모른다', alias='refundPolicy')
     ] = None
+    is_korean_website: Annotated[
+        bool | None,
+        Field(description='한국어 사이트를 운영하는지. 국제선 판매처 조회만 묻는다 (국내선은 늘 null). 국내 판매처는 false 로 온다', alias='isKoreanWebsite')
+    ] = None
+    is_cs_center: Annotated[
+        bool | None,
+        Field(description='한국어 고객센터(전화)가 있는지. 국제선 판매처 조회만 묻는다 (국내선은 늘 null)', alias='isCsCenter')
+    ] = None
+    is_cs_center_email: Annotated[
+        bool | None,
+        Field(description='한국어 고객센터(이메일)가 있는지. 국제선 판매처 조회만 묻는다 (국내선은 늘 null)', alias='isCsCenterEmail')
+    ] = None
 
 
 class NaverBookingPartnerModel(ResponseModel):

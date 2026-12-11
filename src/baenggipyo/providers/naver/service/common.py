@@ -178,14 +178,32 @@ def hour_slots(hours: tuple[int, int] | None) -> list[str]:
     return [f'{start:02d}:00-{end:02d}:00' for start, end in zip(bounds, bounds[1:])]
 
 
-def unwrap_graphql(response: NaverGraphQLResponseModel, value: T | None, what: str) -> T:
+def only_optional_errors(response: NaverGraphQLResponseModel, optional_fields: frozenset[str]) -> bool:
+    """GraphQL 에러가 있고 모두 `optional_fields` 칸(경로에 그 이름이 있는 칸)에서만 났는지. `path` 가 없는 에러는 어느 칸인지 몰라 아니라고 본다."""
+    return bool(response.errors) and all(
+        error.path and any(part in optional_fields for part in error.path) for error in response.errors
+    )
+
+
+def unwrap_graphql(
+    response: NaverGraphQLResponseModel,
+    value: T | None,
+    what: str,
+    optional_fields: frozenset[str] = frozenset(),
+) -> T:
     """GraphQL 응답에서 결과(`value`, 응답의 `data` 에서 꺼낸 값)를 꺼낸다.
 
     잘못된 변수(`BAD_USER_INPUT`)는 입력을 CLI 에서 미리 검사하므로 사이트 API 가 바뀐 경우다.
 
+    GraphQL 부분 에러는 그 칸만 null 이고 나머지 `data` 는 온다. 본 결과에 덧붙여 받는 칸(`optional_fields`: 달력의 항공사 코드·경유 횟수 등)에서만
+    에러가 났으면 던지지 않는다. 그 칸은 null(모름)로 나가고 덧붙인 칸 하나 때문에 명령 전체를 잃지 않는다. 서버가 이 칸들에 에러를 낸 적은
+    없고(2026-12-05), 응답에 에러를 넣어 태워 본 갈래다.
+
     Raises:
-        BaenggipyoError: GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
+        BaenggipyoError: `optional_fields` 밖의 GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
     """
+    if value is not None and optional_fields and only_optional_errors(response, optional_fields):
+        return value
     if response.errors or value is None:
         message = next((error.message for error in response.errors if error.message), None)
         codes = sorted({str((error.extensions or {}).get('code')) for error in response.errors if error.extensions})
@@ -200,21 +218,24 @@ def unwrap_graphql(response: NaverGraphQLResponseModel, value: T | None, what: s
 REFUND_MARK_MISSING_NOTE = '결제당일 무료취소 표시를 받지 못해 same_day_free_cancel 없이 냈습니다'
 
 
-def unwrap_ota_list(response: NaverGraphQLResponseModel, value: T | None, what: str) -> tuple[T, bool]:
-    """판매처 목록 응답에서 결과를 꺼낸다. 결제당일 무료취소 표시(`refundPolicy`) 칸의 에러만 있으면 던지지 않는다.
+# 판매처 목록에 덧붙여 받는 칸. 이 칸에서만 GraphQL 에러가 나면 판매처 목록은 그대로 낸다 (`unwrap_ota_list`)
+OTA_OPTIONAL_FIELDS: frozenset[str] = frozenset({'refundPolicy', 'isCsCenter', 'isCsCenterEmail', 'isKoreanWebsite'})
 
-    GraphQL 부분 에러는 그 칸만 null 이고 나머지 `data` 는 온다. 표시 칸 하나 때문에 판매처 목록 전체를 잃지 않게 한다.
-    에러에 `path` 가 없으면 어느 칸인지 몰라 `unwrap_graphql` 처럼 던진다.
+
+def unwrap_ota_list(response: NaverGraphQLResponseModel, value: T | None, what: str) -> tuple[T, bool]:
+    """판매처 목록 응답에서 결과를 꺼낸다. 덧붙여 받는 칸(`OTA_OPTIONAL_FIELDS`: 결제당일 무료취소 표시, 해외업체의 한국어 사이트·고객센터)의 에러만 있으면 던지지 않는다.
+
+    GraphQL 부분 에러는 그 칸만 null 이고 나머지 `data` 는 온다. 덧붙인 칸 하나 때문에 판매처 목록 전체를 잃지 않게 한다.
+    에러에 `path` 가 없으면 어느 칸인지 몰라 `unwrap_graphql` 처럼 던진다. 한국어 사이트·고객센터 칸이 비면 그 값은 null(모름)로 나가 따로 알리지 않는다.
 
     Returns:
-        tuple[T, bool]: 결과와 결제당일 무료취소 표시를 못 받았는지.
+        tuple[T, bool]: 결과와 결제당일 무료취소 표시(`refundPolicy`)를 못 받았는지.
 
     Raises:
-        BaenggipyoError: `refundPolicy` 밖의 GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
+        BaenggipyoError: 덧붙여 받는 칸 밖의 GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
     """
-    if value is not None and response.errors and all(error.path and 'refundPolicy' in error.path for error in response.errors):
-        return value, True
-    return unwrap_graphql(response, value, what), False
+    refund_missing = any(error.path and 'refundPolicy' in error.path for error in response.errors)
+    return unwrap_graphql(response, value, what, OTA_OPTIONAL_FIELDS), refund_missing
 
 
 def no_sellers_error(fare_count: int, what: str) -> BaenggipyoError:
@@ -269,6 +290,8 @@ GENERAL_FARE_TYPE: str = 'A01'
 CARD_FARE_PREFIX: str = 'A01/'
 
 AIRLINE_OTA_TYPES: frozenset[str] = frozenset({'KR_AIRLINE', 'GLOBAL_AIRLINE'})
+# 웹 판매사 목록이 "해외업체" 안내를 붙이는 판매처 유형 (상세 번들, 2026-12-05)
+OVERSEAS_OTA_TYPES: frozenset[str] = frozenset({'GLOBAL_OTA', 'GLOBAL_AIRLINE'})
 
 PARTNER_NAMES_FILE: str = 'naver/booking_partners.json'
 PARTNER_NAMES_TTL_SECONDS: float = 86400.0
@@ -335,9 +358,15 @@ class NaverItinerary(Itinerary):
         int | None,
         Field(description='이벤트 할인 전 모든 승객 합계. 할인이 없으면 키가 없고, 승객 유형 운임이 빠져 합계를 모르면 null')
     ] = None
+    tags: Annotated[
+        list[str] | None,
+        Field(description='네이버 웹이 이 항공권에 붙이는 배지 (예약 많은, 많이 찾는, 최저가, 직항 최저가, 최단 비행시간). 배지가 있을 때만 키가 있다')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
         fields = super().not_applicable_fields()
+        if not self.tags:
+            fields = fields | {'tags'}
         if self.card_discount_price_per_adult_krw is None:
             fields = fields | {'card_discount_price_per_adult_krw', 'card_discount_name', 'card_discount_category'}
         if 'regular_price_per_adult_krw' not in self.model_fields_set:
@@ -442,9 +471,24 @@ class NaverOffer(Offer):
         int | None,
         Field(description='이벤트 할인 전 모든 승객 합계. 할인이 없으면 키가 없고, 승객 유형 운임이 빠져 합계를 모르면 null')
     ] = None
+    overseas_seller: Annotated[
+        bool | None,
+        Field(description='네이버 웹이 "해외업체"로 표시하는 판매처면 true, 아니면 false (판매처 유형을 모르면 null). 국제선에만 키가 있다')
+    ] = None
+    korean_website: Annotated[
+        bool | None,
+        Field(description='해외업체가 한국어 사이트를 운영하는지 (모르면 null). 해외업체일 때만 키가 있다')
+    ] = None
+    korean_cs: Annotated[
+        bool | None,
+        Field(description='해외업체가 한국어 고객센터(전화나 이메일)를 운영하는지 (모르면 null). 해외업체일 때만 키가 있다')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
         fields = super().not_applicable_fields()
+        for name in ('overseas_seller', 'korean_website', 'korean_cs'):
+            if name not in self.model_fields_set:
+                fields = fields | {name}
         if self.payment_condition is None:
             fields = fields | {'payment_condition'}
         if not self.ad:

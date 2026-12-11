@@ -40,6 +40,7 @@ from baenggipyo.providers.naver.api.request.flight import (
     NaverPriceTransparencyRequestPayloadModel,
     NaverSearchItineraryModel,
 )
+from baenggipyo.providers.naver.api.response.common import NaverOtaModel
 from baenggipyo.providers.naver.api.response.flight import (
     NaverFareMappingModel,
     NaverFareModel,
@@ -60,6 +61,7 @@ from baenggipyo.providers.naver.service.common import (
     GENERAL_FARE_TYPE,
     MAX_LIMIT,
     MAX_OFFER_LIMIT,
+    OVERSEAS_OTA_TYPES,
     PRICE_SORT_FETCH_FACTOR,
     REFUND_MARK_MISSING_NOTE,
     SEAT_CLASS_BY_CABIN,
@@ -136,6 +138,17 @@ NO_RESULT_NOTE: str = (
     '조건에 맞는 항공권이 없습니다 (매진인지, 운항하지 않는지, 판매처가 결과를 주지 않았는지는 알 수 없습니다). '
     '잠시 뒤 같은 조건으로 다시 찾거나, 직항·경유 횟수·항공사·시각대·소요시간·가격대·좌석 등급 조건이나 날짜를 바꿔 찾아 보세요'
 )
+
+
+# 웹 결과 카드 배지(fareMappings[].curation 코드 → 라벨). 그리는 순서 (상세 번들 intl 목록): 예약 많은, 많이 찾는, 최저가, 직항 최저가, 최단 비행시간
+BADGE_ORDER: tuple[str, ...] = ('TOP_BOOKING', 'TOP_CLICK', 'MIN_PRICE', 'NONSTOP_MIN_PRICE', 'MIN_DURATION')
+BADGE_LABELS: dict[str, str] = {
+    'TOP_BOOKING': '예약 많은',
+    'TOP_CLICK': '많이 찾는',
+    'MIN_PRICE': '최저가',
+    'NONSTOP_MIN_PRICE': '직항 최저가',
+    'MIN_DURATION': '최단 비행시간',
+}
 
 
 class NaverItineraryDetail(NaverItinerary):
@@ -225,6 +238,18 @@ def card_discount_fare(fares: list[NaverFareModel], general: NaverFareModel | No
 
 def _baggage(fare: NaverFareModel | None) -> bool | None:
     return BAGGAGE_BY_FEE_TYPE.get(fare.baggage_fee_type or '') if fare is not None else None
+
+
+def _tags(curation: list[str]) -> list[str]:
+    """웹 결과 카드가 그리는 배지 라벨 (웹 번들의 그리는 순서). 웹은 직항 최저가를 최저가가 없을 때만 그리고, 모르는 코드는 그리지 않는다.
+
+    2026-12-05 실측: 검색 60건 중 첫 묶음만 curation 이 TOP_CLICK·MIN_PRICE·MIN_DURATION·NONSTOP_MIN_PRICE 였고 나머지는 빈 목록이었다.
+    """
+    codes = set(curation)
+    return [
+        BADGE_LABELS[code] for code in BADGE_ORDER
+        if code in codes and not (code == 'NONSTOP_MIN_PRICE' and 'MIN_PRICE' in codes)
+    ]
 
 
 def _journey(itinerary: NaverItineraryModel, airlines: dict[str, str]) -> Journey:
@@ -508,6 +533,7 @@ def search_flights(
             **price_fields,
             'seller_count': len({fare.partner_code for fare in mapping.fares}),
             'cheapest_seller': _cheapest_seller(general, mapping.fares, partners, conditions),
+            'tags': _tags(mapping.curation) or None,
         }))
     missing = len(event.fare_mappings) - len(results)
     if missing:
@@ -743,6 +769,23 @@ def _shown_offers(offers: list[NaverOffer], offer_limit: int, url_limit: int | N
     return [(index, offer if i in keep else offer.model_copy(update={'url_omitted': True})) for i, (index, offer) in enumerate(zip(indices, picked))]
 
 
+def _overseas_fields(ota: NaverOtaModel) -> dict[str, bool | None]:
+    """웹 판매사 목록의 "해외업체" 안내와 한국어 사이트·고객센터. 해외업체(`GLOBAL_OTA`·`GLOBAL_AIRLINE`)에만 웹이 한국어 안내를 그리므로 그때만 낸다.
+
+    판매처 유형을 모르면 `overseas_seller` 가 null 이고 나머지 키는 없다. 고객센터는 전화·이메일 중 하나라도 참이면 true, 둘 다 null 이면 모름.
+    """
+    if not ota.ota_type:
+        return {'overseas_seller': None}
+    if ota.ota_type not in OVERSEAS_OTA_TYPES:
+        return {'overseas_seller': False}
+    cs_unknown = ota.is_cs_center is None and ota.is_cs_center_email is None
+    return {
+        'overseas_seller': True,
+        'korean_website': ota.is_korean_website,
+        'korean_cs': None if cs_unknown else bool(ota.is_cs_center or ota.is_cs_center_email),
+    }
+
+
 def _offers(
     client: NaverClient,
     mapping: NaverFareMappingModel,
@@ -831,6 +874,7 @@ def _offers(
         keyed.append((NaverOffer(
             seller=ota.exp_name,
             seller_type=seller_type_of(ota.ota_type),
+            **_overseas_fields(ota),
             total_price_krw=ota.fare,
             price_per_adult_krw=_adult_fare(fare),
             **_regular_fields(fare, conditions),
