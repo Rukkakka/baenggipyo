@@ -16,8 +16,9 @@
 | `search flights` (국내선 편도·왕복) | 공항 해석 → `bookingPartners`(하루 한 번) → `/flight/domestic/searchFlights` SSE 1회(가는 편), 왕복이면 캐시 조회 1회(오는 편) | `airport` → `domestic` |
 | `flight` | `searchFlights` 캐시 조회(`selectedItineraries`) 1회 → GraphQL `getOtaList` 1회 → 출력한 판매처마다 `getPriceTransparency` 1회 (조회 주소가 있는 곳만, 같은 판매처·주소는 1회). 캐시가 만료됐으면 새 검색 1회 + 캐시 조회 1회 더 | `flight` |
 | `flight` (국내선 편 1~2개, ID 가 `D-` 로 시작) | `bookingPartners`(하루 한 번) → 편마다 국내선 캐시 조회 1회(만료면 새 검색) → GraphQL `bookingOptions`(DOMESTIC) 1회 | `domestic` |
-| `calendar` | 공항 해석 2회 → GraphQL `minPricesByDate` 1회 | `airport` → `calendar` |
+| `calendar` (달·`--depart`·`--anytime`) | 공항 해석 2회 → GraphQL `minPricesByDate` 1회 (세 방식 모두 요청 하나, 변수만 다르다) | `airport` → `calendar` |
 | `explore` | 공항 해석 1회 → GraphQL `minPricesByDestination` 1회 (`size` 없이 전부) | `airport` → `explore` |
+| `price-history` (국제선만) | 공항 해석(입력마다 1회) → GraphQL `priceGraph` 1회 (사이트 오퍼레이션 `GET_PRICE_GRAPH`) | `airport` → `price_graph` |
 
 국내선 편 ID 는 `D-<성인><소아><유아>-<Y|C|A>-…` 이고 조건 칸은 검색에 쓴 좌석이다. 좌석 전체로 찾았으면(국내선 기본) `A`, `--cabin` 으로 찾았으면 `Y`·`C` 다. 편의 좌석 등급은 ID 끝 글자(`.L`·`.C` 등)에 있어, 같은 좌석 전체 검색의 비즈니스석 가는 편과 일반석 오는 편도 같은 검색으로 읽혀 함께 `flight` 에 넣을 수 있다.
 
@@ -80,11 +81,35 @@
   | `itineraries[]` | `departureLocationCode`·`arrivalLocationCode`(IATA), `departureLocationType`·`arrivalLocationType`(`airport`·`city`), `departureDate`(`YYYYMMDD`) |
   | `openReturnDays` | 0 |
   | `initialRequest` | 새 검색이면 `true`, 캐시 조회면 `false` + `version`(`status.__v`). `version` 을 빼면 그 조건의 가장 새 캐시 ([캐시 version](#판매처별-가격-flight)) |
-  | `flightFilter` | `{filter: {...}, limit, skip, sort: {키: 1 또는 -1}}`. 필터 키: `airlines`, `departureAirports`, `arrivalAirports`, `departureTime`, `fareTypes`, `flightDurationSeconds`, `viaCount`, `minFare: {min, max}`, `selectedItineraries` 등 |
+  | `flightFilter` | `{filter: {...}, limit, skip, sort: {키: 1 또는 -1}}`. 필터 키: `airlines`, `departureAirports`, `arrivalAirports`, `departureTime`, `fareTypes`, `flightDurationSeconds`, `viaCount`, `minFare: {min, max}`, `isSameAirlines`, `selectedItineraries` 등 |
 
   정렬 키는 번들에 `adultMinFare`(가격)·`departureTime`·`returnTime`·`departureDurationSecond`(소요 시간)가 보인다. baenggipyo 가 쓰는
   `adultMinFare`·`departureTime`·`departureDurationSecond` 는 서버가 적용한다 (2026-10-11 ICN→NRT 실측: 출발 시각순, 소요 시간순이고
   소요 시간이 같으면 가격순). 그래서 출발시각·소요시간 정렬은 받은 순서를 그대로 쓰고 다시 확인하지 않는다.
+  오는 편 정렬 `returnTime`·`returnDurationSecond` 도 서버가 적용한다 (2026-12-05 인천↔나리타: `returnTime: -1` 은 오는 편 출발 20:25·20:00·13:00 늦은 순, `1` 은 07:10 … 이른 순,
+  `returnDurationSecond: 1` 은 12건 모두 오는 편 9000초(그 검색의 최단)). 정렬 값의 방향은 `1` 오름·`-1` 내림이라 `--desc` 는 값에 `-1` 을 곱해 보낸다 (`adultMinFare: -1` 은 6,277,200·3,564,500 … 높은 순).
+- **경유 횟수·소요시간·가격대·같은 항공사 필터** (`--stops`·`--max-duration`·`--min-price`·`--max-price`·`--same-airline`, 국제선만, 2026-12-05 실측): `viaCount` 는 경유 횟수 목록(0·1·2, 2 는 2회 이상)이고
+  응답 `segments[].hiddenStops` 의 경유도 센다 (인천→아디스아바바 12-17 `--stops 1` 30건 모두 `stops 1`, `--stops 0,1` 은 0 과 1 만, `--stops 2` 는 2 와 3). `flightDurationSeconds` 는 구간마다 상한 초 목록이고(구간 수만큼 같은 값),
+  `minFare: {min, max}` 는 성인 1인 모든 결제수단 운임 기준이며 한쪽만 보내도 된다. `isSameAirlines: true` 는 모든 구간의 항공사가 같은 항공권만 남기고 편도에도 걸린다 (인천→아디스아바바 40건 모두 한 항공사, 필터 없이는 40건 중 11건이 여러 항공사).
+  인천↔나리타 `--max-duration 2.5 --min-price 480000 --max-price 600000 --same-airline --sort 오는편출발시각 --desc` 2건 모두 조건 안이었다. 다구간에도 걸린다 (2026-12-09 인천→나리타 01-15·나리타→방콕 01-20·방콕→인천 01-25 `--same-airline` 40건 모두 세 구간이 한 항공사, 필터 없이는 40건 중 3건이 여러 항공사). 준 조건만 보내고 항공권 ID 에는 담지 않는다 (`flight` 는 조건 없이 모든 판매처를 본다).
+  **`minFare.max` 는 판매처 운임도 거른다**: 상한을 걸면 서버가 항공권을 고를 뿐 아니라 항공권 안에서 상한을 넘는 판매처 운임도 빼고 준다. 인천↔나리타 `--max-price 480000` 은 판매처 23곳이던 항공권을 `seller_count 1` 로 주었고,
+  `--card` 와 함께면 모든 결제수단 운임(499,200원)이 빠지고 카드 할인 운임(475,000원)만 남아 대표 가격 `null`·`card_discount_price_per_adult_krw: 475000` 인 항공권이 왔다 (`flight <id> --card` 로는 499,200원부터 모든 판매처가 나온다).
+  하한은 항공권만 고른다 (`--min-price 476000`: 최저가가 그 아래인 항공권이 빠지고 남은 항공권의 판매처 수는 그대로). 그래서 상한을 걸고 결과가 있으면 `notes` 로 `seller_count` 가 상한 안의 판매처 수라고 알리고, 카드 할인만 있는 항공권이 있으면 그 안내를 따로 낸다.
+  웹도 같다 (2026-12-09 인천→나리타 2027-01-15): 가격 슬라이더를 18만~19만으로 두면 웹이 `searchFlights` 에 `minFare: {min: 183300, max: 190000}` 을 보내고, 결과 카드를 펼친 결제수단별 운임도
+  모두 19만 원 안이다. 상세 화면 주소에도 `minFare`·`maxFare` 가 따라가 RS267 의 "성인/모든 결제수단" 판매사가 3곳(185,077~185,864원)만 나왔고, 같은 때 `--max-price 190000` 의
+  `seller_count` 도 3 이었다 (상한 없이는 19곳). `flight` 는 조건 없이 모든 판매처를 내 웹에서 상한 없이 상세를 연 것과 같다.
+- **배지(`tags`)**: 운임 묶음 `fareMappings[].curation` 코드를 웹 결과 카드 번들(`intl_[...routes]`)의 그리는 순서대로 라벨로 바꾼다: `TOP_BOOKING` 예약 많은, `TOP_CLICK` 많이 찾는, `MIN_PRICE` 최저가, `NONSTOP_MIN_PRICE` 직항 최저가(`MIN_PRICE` 가 없을 때만), `MIN_DURATION` 최단 비행시간.
+  모르는 코드는 그리지 않는다. 배지가 있을 때만 키가 있다 (2026-12-05 인천↔나리타 검색 50건 중 1건 `['많이 찾는', '최저가', '최단 비행시간']`). `flight`·국내선에는 없다.
+- **숨은 경유(`segments[].hiddenStops`)**: 한 구간(같은 편명) 안에서 비행기를 갈아타지 않고 내렸다 뜨는 경유다 (`airportCode`, `duration` 초). 웹은 "경유 N" 에 센다. 전에는 구간 수 - 1 로 세어 웹보다 적었다
+  (인천→아디스아바바 2026-12-17: MH39+MH5973 이 웹 "경유 2" 인데 `stops: 1`·`['KUL']` → 지금 `stops: 2`·`['KUL', 'SIN']`. 그날 50건 중 4건, 다른 때 164개 여정 중 11개). 그래서 `stops`·`stopover_airports` 는 구간의 숨은 경유와 구간 사이 도착 공항을 지나는 순서로 이어 세고,
+  구간에 `technical_stops: [{airport, duration_minutes}]` 로 낸다 (있을 때만 키, 요약에서도 남는다). 공항·시간을 비워 주면 `null` 이고 횟수에는 센다 (실측에는 없었다). 서버가 거른 결과는 다시 거르지 않는다.
+  - **`--direct`(`isNonstop: true`)는 숨은 경유가 있는 한 구간 편을 직항으로 준다** (2026-12-09 광저우→아디스아바바 2027-01-15): 조건 없이는 CZ8095 가 `hiddenStops` CSX 150분으로 와
+    `stops 1`·625,000원·판매처 15곳인데, `isNonstop` 으로 물으면 같은 편이 `hiddenStops` 없이 `stops 0`·719,000원·판매처 4곳으로 온다 (여정 ID 셋째 칸이 0 대신 1, 다른 검색이다).
+    웹도 같은 날 "직항만"(`isDirect=true`) 화면에서 이 편을 "직항, 16시간 30분" 으로, 조건 없는 화면에서 "경유 1" 로 그려 baenggipyo 와 같다. `viaCount: [0]`(`--stops 0`)은 이 편을 빼고 ET607 만 준다.
+    웹과 같으니 `--direct` 를 `viaCount` 로 바꾸거나 다시 거르지 않고, 사용자 문서에 `--stops 0` 을 안내한다.
+  - **`calendar`·`explore` 의 `stops` 는 서버 요약 값이라 숨은 경유를 세지 않는 것으로 보인다** (2026-12-09): 인천→아디스아바바 달력 2027-01-17 이 CZ 766,300원·`stops 1` 인데, 그날
+    검색의 CZ 항공권 중 그 가격대는 CZ3062+CZ8095(CSX 숨은 경유, 806,000원·`stops 2`)뿐이었다 (달력 값은 지난 검색에서 모은 값이라 단정은 못 한다). 웹 달력 칸은 가격만 그리고,
+    "추천일정" 탭이 이 서버 값을 "경유N회"·"직항" 으로 그려 baenggipyo 와 같다. `explore` 는 아디스아바바가 소요시간 24시간 상한 밖이라 보지 못했지만 같은 요약 값(`stops`)을 쓴다.
 - **출발 시각 필터**(`--depart-time`·`--return-time`): `filter.departureTime` 은 구간마다 출발 시각 칸 이름 목록이다
   (`[["06:00-09:00", "09:00-12:00"], []]`, 빈 목록은 그 구간을 거르지 않는다). 칸은 사이트 `_app` 번들의 출발시각 필터와 같은 `00:00-06:00`·
   `06:00-09:00`·`09:00-12:00`·`12:00-15:00`·`15:00-18:00`·`18:00-21:00`·`21:00-24:00` 이라 CLI 경계도 이 칸에 맞춘다
@@ -167,6 +192,12 @@
    - 판매처 목록은 이미 받은 뒤라 조회 실패로 명령을 실패시키지 않는다. 응답 상태 오류(`HTTPStatusError`)·형식 오류·GraphQL 에러는 그 판매처·주소만 건너뛰고(`판매처 운임 N개의 조건(수하물·환불)을 받지 못해 fare_rules 없이 냈습니다`), 요청 제한·전송 오류(`TransportError`, 시간 초과 포함)·요청 제한이 아닌 `BaenggipyoError`(재시도가 첫 화면을 다시 열다 난 브라우저·첫 화면 에러)는 같은 길로 더 보내도 같아 남은 조회를 멈춘다. 건너뛰는 실패가 성공 없이 연달아 3번(`MAX_FARE_RULE_FAILURES_IN_A_ROW`)이어도 멈춘다 (서버가 계속 오류를 주면 판매처·주소 쌍 수만큼 헛요청이 나가서다, 2026-12-01 리뷰). 멈춤 안내는 `요청 제한에 닿아`/`연결 오류·시간 초과로`/`브라우저 오류로`/`조회가 연달아 실패해` + `판매처 운임 N개의 조건(수하물·환불)은 받지 못했습니다` 이고, 요청 제한이면 끝에 `(N초 뒤 다시 부르면 받을 수 있습니다)`(에러의 `retry_after_seconds`)를 붙인다. 두 안내의 N 은 출력 운임 중 그 판매처·주소가 건너뛰어졌거나 아직 묻지 않은 줄의 수다 (판매처 곳 수로 세면 한 판매처의 주소 하나만 실패해도 `fare_rules` 가 붙은 줄이 있는 판매처까지 셌다, 2026-12-05 리뷰). 0 이면 내지 않는다. 첫 화면 5xx(`EntryStatusError`)는 `HTTPStatusError` 라 건너뛰는 쪽이다. 리뷰 오탐 (2026-12-01): 환불·변경의 `identified` 참·`available` 거짓·null 을 불가로 내는 것은 웹 환불·일정변경 태그와 같다.
    - `fare_rules` 가 있는 운임의 `baggage_included` 는 위탁 수하물 개수를 따르고, 위탁 수하물을 모르면(`identified` 가 참이 아님) 검색 운임의 `baggageFeeType` 이 알려 줘도 `null` 이다. 그 운임이 대표 운임이면 맨 위 `baggage_included` 도 같은 값이다.
      웹 근거: 국제선 상세 페이지 청크(`pages/flights/international/detail/[...routes]`, 빌드 `eN60pejOGEeIP2jtKHX1f`)의 위탁 수하물 태그 함수 `nP` 는 `detail` 이 있을 때(`hasPriceTransparency = detail.length > 0`) `tag.checked.identified` 가 참이면 `available && quantity` 일 때만 "무료 위탁수하물 N개(Wkg)", 아니면 "위탁수하물 불포함", 참이 아니면 "위탁수하물 포함여부 확인필요" 를 그리고 검색 운임의 `baggageFeeType` 은 `detail` 이 없을 때만 쓴다. 기내 수하물 `nw` 도 같은 꼴이다 (2026-12-05 확인). 리뷰 오탐 (2026-12-05): 판매처가 모를 때 검색 값을 지우는 것, `available: true`·`quantity: null` 을 불포함으로 내는 것은 이 웹 동작과 같다.
+5. **해외업체 표시**(국제선, `getOtaList` 의 `otaList`, 2026-12-05): 웹 상세 번들(det_809)은 판매처 유형 `otaType` 이 `GLOBAL_OTA`·`GLOBAL_AIRLINE` 이면 "해외업체" 안내를 붙이고 `isKoreanWebsite`(한국어 사이트), `isCsCenter`(한국어 고객센터 전화)·`isCsCenterEmail`(이메일)로 안내를 고른다.
+   그래서 `getOtaList` 쿼리에 이 세 필드를 더했다 (참·거짓만 받고 연락처 `csInfo` 는 받지도 내지도 않는다). 출력 `offers[].overseas_seller` 는 해외업체 유형이면 `true`, 아니면 `false`, 유형을 모르면 `null` 이고 국제선에만 키가 있다 (국내선 `flight` 는 이 필드를 묻지 않아 키가 없다).
+   `korean_website`·`korean_cs`(전화·이메일 중 하나라도 참이면 `true`, 둘 다 값이 없으면 `null`)는 해외업체일 때만 키가 있고 해외업체인데 값을 주지 않으면 `null` 이다. 실측(인천↔나리타 한 항공권 22곳): eDreams·트립닷컴·부킹닷컴·mytrip 은 `overseas_seller true`·`korean_website true`·`korean_cs true`,
+   Kiwi.com·Gotogate 는 `korean_cs false`, 제주항공·하나투어 등 국내 16곳은 `overseas_seller false` 뿐이었다. `seller_type`(항공사·여행사)은 따로 그대로다.
+   리뷰 오탐 (2026-12-05): 전화·이메일 중 한쪽이 거짓이고 다른 쪽이 `null` 일 때 `korean_cs: false` 로 내는 것은 웹과 같다. 웹 상세 번들 det_809 의 모듈 72346 이 `[isCsCenter && "전화", isCsCenterEmail && "이메일"].filter(Boolean)` 으로 `null` 을 거짓으로 보고, 둘 다 없으면 "한국어 CS 불가능" 을 그린다.
+   이 세 칸과 `refundPolicy` 에서만 GraphQL 부분 에러가 나면 판매처 목록은 그대로 내고 그 값만 `null` 로 둔다 (`unwrap_ota_list` 의 `OTA_OPTIONAL_FIELDS`). 서버가 이 칸에 에러를 낸 적은 없고 응답에 에러를 넣어 태워 본 갈래다.
 - 판매처 이름만 필요하면 GraphQL `bookingPartners`(변수 없음, `otaId`→`expName` 26곳)로도 된다.
 
 ### 공항 검색 (`autocompleteLocations`)
@@ -179,7 +210,11 @@ GraphQL `autocompleteLocations(airportOnly: Boolean!, query: String!)`. 결과�
 - 변수: `departureLocationCode`·`departureLocationType`, `arrivalLocationCode`·`arrivalLocationType`, `departureDate`, `groupByDepartureDate`,
   `isNonstop`, `tripType`. 사이트는 `groupByDepartureDate: false` 로 부른다.
 - 편도는 `departureDate` 없이 한 번에 약 1년치를 준다 (ICN→NRT 2026-10-12 ~ 2027-10-09, 값이 있는 205일만).
-- 왕복은 `departureDate` 를 주면 그날 출발의 오는 날 11일치(출발일 ~ +10일)를 준다.
+- 왕복은 `departureDate` 를 주면 그날 출발의 오는 날별 행을 준다 (2026-12-05 인천→나리타 16~17행, 오는 날이 당일부터 2027-01-14 까지이고 날이 이어지지 않는다. 김포→제주 15행). `--depart` 가 이 요청이고, 변수는 `{tripType: "RT", departureDate, groupByDepartureDate: false}` 이며 `tripDays` 는 보내지 않는다. 받은 행은 모두 준 날 출발이었다.
+- 선택 필드 `airlineCodes`·`stops` 를 받으면 날마다 그날 최저가 항공편의 항공사 코드와 경유 횟수가 온다 (2026-12-05 실측, `minPricesByDate` 선택 필드에 더했다. 출력 `days[].airline_codes`·`stops`).
+- **전체 기간**(`--anytime`): 달 조회와 같은 요청(`groupByDepartureDate`·`tripDays` 는 `--trip-days` 에 따라)이고 받은 약 1년치를 달로 거르지 않고 싼 순으로 앞 `--limit` 개를 낸다 (2026-12-05 인천→나리타 편도 194일, 왕복 4일 309일). 출력의 `month` 는 `null` 이다. 달을 정하지 않은 `explore` 의 `month: null` 과 같은 표기로 맞췄다 (사용자 결정 2026-12-05. 키를 빼면 두 명령의 표기가 갈린다).
+- 가는 날 조회가 비면 범위 밖의 날인지 검색이 드문 노선인지 응답으로 가릴 수 없어 두 까닭을 함께 안내한다 (2026-12-05 인천→나리타 `--depart 2028-01-09` 0일. 달 조회와 달리 서버가 준 마지막 날을 볼 행이 없다).
+- 덧붙여 받는 `airlineCodes`·`stops`(어디든지는 `origin`·`airlineCodes`·`duration`)에서만 GraphQL 부분 에러가 나면 그 값을 `null` 로 두고 결과는 낸다 (`unwrap_graphql` 의 `optional_fields`). 결과 목록째 null 이면(null 이 될 수 없는 칸의 에러가 위로 올라온 것) 빈 결과가 아니라 `UPSTREAM_ERROR` 다. 서버가 이 칸에 에러를 낸 적은 없고 응답에 에러를 넣어 태워 본 갈래다.
 - **실시간 가격이 아니라 최근 검색에서 모은 값이다.** 방금 검색한 날은 그 검색의 최저가(카드 할인가 포함, 164,790원)와 같았다.
   출력에 이 사실을 `notes` 로 알린다.
 
@@ -189,13 +224,26 @@ GraphQL `autocompleteLocations(airportOnly: Boolean!, query: String!)`. 결과�
   `tripDays`, `isNonstop`, `isDomestic`, `continentIds`, `countryCodes`, `price`, `size` 등. `size` 를 주지 않으면 조건에 맞는 목적지를 모두 준다 (웹과 같다. 기본 범위에서 625곳 안팎).
   웹은 늘 `duration: [1, 24]`(소요시간, 시간)·`price: [10000, 3000000]`·`isMappable: true` 를 보낸다. 빼면 24시간 넘는 목적지(란저우·시닝)와 지도에 놓을 수 없는
   목적지(베이징 다싱)가 섞인다 (서울 12월 4일 왕복 505곳 → 넣으면 379곳, 2026-11-28 실측). `isMappable` 을 빼고 `location` 을 물으면 서버가 500 을 준다.
-- 결과마다 목적지 공항(`destination.airportCode`, 도시 이름), `minPrice`, `departureDate`·`returnDate`·`tripDays`, `stops`, `airlineCodes`, 출발 공항.
+- 결과마다 목적지 공항(`destination.airportCode`, 도시 이름), `minPrice`, `departureDate`·`returnDate`·`tripDays`, `stops`, `airlineCodes`, 출발 공항(`origin.airportCode`), `duration`(초).
+  쿼리에 `origin {airportCode}`·`airlineCodes`·`duration` 을 더해 받는다 (2026-12-05 서울 출발 편도 15곳 중 ICN 13·GMP 2: 오사카 68,320원 GMP 출발 MM 105분. 2027-01 왕복 4일은 `stops` 0 이 11곳·1 이 4곳, `--direct` 는 모두 `stops 0`).
+  `duration` 은 왕복이어도 한 방향 시간이다 (서울↔도쿄 왕복 9300초). 출력 `stops`·`origin_airport`·`airline_codes`·`duration_minutes` 다.
   서울 출발 11월 왕복 `size: 20` 에 국내선(제주·부산)이 섞여 왔다 → 국제선만 보려면 `isDomestic: false`.
 - 가격은 달력과 같이 모은 값이다.
 - `countryCodes`(`[String!]`)는 서버가 건다: 청주 출발 2027-01 4일 왕복 `["JP"]` → 24곳 모두 `JP` (2026-11-05). `--country` 가 쓴다.
   ISO 코드가 아닌 값은 에러 없이 0곳이다 (2026-11-08 인천 출발 `["UK"]` 0곳, `["GB"]` 는 LHR·LGW·GLA) → 0곳이면 `notes` 로 원인 후보를 알린다: 웹 기본 필터(소요시간 24시간 이하·가격 1만~300만 원·지도에 놓을 수 있는 목적지) 밖이거나 가격이 없는 것이고, `--country` 면 ISO 2자리인지도 확인하라고 한다 (2026-11-28 인천 출발 `BR` 0곳).
   날짜 범위 변수는 없어 목적지마다 그 달 최저가 하루만 온다 (`departureDate`). 기간이 그 달 일부인 부탁은 `calendar` 로 확인하게 `notes` 로 알린다.
   `departureMonths` 를 주지 않으면 여러 달에서 고른다 (2026-11-08 인천 출발 일본·베트남 51곳: 2026-11 ~ 2027-07).
+
+### 가격 변동 (`priceGraph`)
+
+- 웹 국제선 결과·상세 화면의 "항공권 가격 변동 그래프" 가 쓰는 쿼리 `GET_PRICE_GRAPH`(루트 필드 `priceGraph`)다 (2026-12-05 확인, 로그인 없이 호출된다). `price-history` 가 쓴다.
+- 변수: `searchKey`(좌석 코드 한 글자 + 구간마다 `YYYYMMDD출발도착`, 예 `Y20261217ICNNRT20261221NRTICN`), `includeEventFare: true`(웹 기본), `nonstop`, `period: 60`, `departureLocationType`·`arrivalLocationType`(첫 구간, `airport`·`city`).
+- 응답: `averageLowestFare`(소수일 수 있다)와 `fares[] {lowestFare, searchDate}`. `lowestFare` 는 값이 없는 날 `null` 이다 (비즈니스석 인천↔나리타: 60일 중 11일만 값). 기록이 없는 일정은 `priceGraph` 자체가 `null` 로 온다 (청주→아디스아바바).
+  baenggipyo 는 달력처럼 가격이 기록된 날만 `days` 에 내고 `returned` 는 낸 날 수다 (사용자 결정 2026-12-05. 처음에는 값 없는 날을 `null` 로 남기고 `returned` 를 값 있는 날 수로 냈는데, 다른 명령의 `returned`(낸 개수)와 뜻이 달라 리뷰에서 고쳤다).
+- **날짜는 여행 날짜가 아니라 그 일정을 검색한 날이다.** 값은 그날 네이버에서 그 일정을 검색했을 때의 최저가라 지금 살 수 있는 가격이 아니다. 실측: 인천↔나리타 12-17/12-21 일반석 평균 368,440원, 2026-10-06 299,900원 … 2026-12-04 446,500원 (60일).
+  도시 이름(`서울 도쿄`)도 같은 값이었고, 편도 평균은 150,543원이었다.
+- 출력의 평균은 네이버가 준 값을 원 단위로 반올림한 것이다 (`--direct` 인천↔나리타 372075.71 → 372076). .5 는 올린다 (서버가 607339.5 처럼 .5 를 준다. 웹 번들이 금액에 쓰는 `Math.round` 와 같게 하려고 파이썬 내장 `round` 의 짝수 쪽 반올림을 쓰지 않는다). baenggipyo 가 다시 계산하지 않는다. 국내선은 같은 그래프가 웹 국내선 화면에 있는지 보지 못해 `INVALID_ARGUMENT` 로 막는다.
+- 요청은 공항 해석 입력마다 1회 + 조회 1회다. 매일 API 감시 목록(`scripts/monitor/api_check.py` 의 `GROUPS`)에 `국제선 가격 변동 인천→도쿄` 로 들어 있다.
 
 ### 구현 메모 (2026-10-11 실측)
 
@@ -309,6 +357,17 @@ GraphQL `autocompleteLocations(airportOnly: Boolean!, query: String!)`. 결과�
 - **국내선 같은 날 왕복**: 웹은 고른 가는 편 도착으로 오는 편을 거르고, 배낏표는 목록을 한 번에 주어 받은 가는 편 중 가장 이른 도착으로 거른다. 기준은
   `--limit`·`--sort` 로 받은 가는 편에서 고르므로 바뀔 수 있다 (김포→제주 12-16 `--limit 50` 이면 07:20, `--limit 3` 이면 07:25, 2026-11-28 웹 대조). 목록의 모든 오는 편은 받은 가는
   편 중 하나와는 짝지어지고, 웹에서 그 가는 편을 고른 것과 같다. 맞지 않는 짝은 `flight` 가 `INVALID_ARGUMENT` 로 막는다 (웹은 고르지 못하게 막는다).
+- **어디든지 기본 편도**: 웹 어디든지(`/flights/everywhere/monthly/SEL`)는 여정 탭의 "편도"·"다구간" 이 비활성(`aria-disabled="true"`)이고 여행기간 1~15일 왕복만 고른다 (웹이 처음 보내는 변수는 `tripType` 없이 `tripDays [1, 15]`).
+  baenggipyo `explore` 는 `--trip-days` 를 주지 않으면 `tripType: "OW"` 로 묻는다. 서버가 받는 조합이고 가격은 서버가 준 편도 값이며 출력 `trip_type` 이 편도라고 알려 사실이 어긋나지 않는다 (웹 UI 에 없지만 서버가 받는 조합, 사용자 결정 2026-12-05: 그대로 두고 여기에 적는다).
+- **소요시간 상한을 모든 구간에 같은 값으로**: 웹은 구간마다 슬라이더가 따로다. `--max-duration` 은 모든 구간에 같은 상한을 보낸다 (`flightDurationSeconds` 에 구간 수만큼 같은 값). 웹에서도 고를 수 있는 값이라 사실이 어긋나지 않는다 (2026-12-05).
+- **가격대 한쪽만**: 웹 가격 슬라이더는 양 끝이 있다. `--min-price`·`--max-price` 는 한쪽만 줄 수 있고 서버가 받는다 (실측 2026-12-05, `minFare` 에 `min` 이나 `max` 만). 상한(`--max-price`)을 걸면 서버가 상한을 넘는 판매처 운임도 빼고 주어 `seller_count` 가 상한 안의 판매처 수가 된다. 서버가 준 값을 그대로 내고 `notes` 로 알린다 (위 항공권 검색).
+  웹이 같은 상한을 건 결과에서 판매처 운임을 어떻게 보여 주는지는 확인하지 못했다.
+- **`calendar --anytime`**: 웹 날짜 선택 창 "추천일정"(최저가순)과 같은 값이다 (웹 변수 `tripDays [4, 4]`·`duration [1, 24]`·`price [10000, 3000000]` 로 부른 결과와 baenggipyo 요청 결과가 인천→나리타 왕복 4일 309행 모두 같았다, 2026-12-05).
+  baenggipyo 는 `--limit` 개만 내고, 편도(`--trip-days` 없음)도 받는다 (같은 편도 요청의 값을 출력 값 기준으로 세운 것이라 웹에 없는 조합이어도 값이 어긋나지 않는다).
+- **`calendar --depart`**: 웹 달력에서 가는 날을 고른 뒤 보내는 요청(`departureDate`, `tripType: RT`, `groupByDepartureDate: false`)과 같다. 가격이 없는 행은 뺀다 (2026-12-05).
+- **`price-history`**: 웹 그래프와 같은 쿼리·변수다 (2026-12-05). 웹은 이벤트 운임 포함 여부를 바꿀 수 있지만 baenggipyo 는 웹 기본(포함)으로만 묻는다. 국내선 화면에 같은 그래프가 있는지 보지 못해 국제선만 낸다. 평균을 원 단위로 반올림한다.
+- **웹과 같은 것**: 경유 횟수(숨은 경유 포함)·`tags`·해외업체 안내·오는 편 정렬·내림차순은 웹 화면의 값·정렬과 같다 (2026-12-05). 웹도 화면마다 경유를 다르게 세며
+  (조건 없는 결과는 숨은 경유 포함, "직항만" 결과와 추천일정은 서버 값 그대로) baenggipyo 는 각 화면과 같다 (위 "숨은 경유" 항목, 2026-12-09).
 
 ## 상세 링크 형식
 
@@ -330,6 +389,7 @@ GraphQL 루트 필드 이름을 쓴다 ([명명 규칙](../provider-conventions.
 | GraphQL `bookingPartners` | `booking_partners` |
 | GraphQL `minPricesByDate` | `min_prices_by_date` |
 | GraphQL `minPricesByDestination` | `min_prices_by_destination` |
+| GraphQL `priceGraph` (사이트 오퍼레이션 이름 `GET_PRICE_GRAPH`, 가격 변동 그래프) | `price_graph` (메서드 `run_request_price_graph`) |
 
 SSE 응답은 한 줄씩 읽어 마지막 이벤트만 검증하는 단계가 따로 필요하다. [모듈 구성](../provider-conventions.md#모듈-구성)대로 `api/` 안의
 별도 모듈(`api/stream.py` 등)로 둔다.
@@ -343,7 +403,7 @@ SSE 응답은 한 줄씩 읽어 마지막 이벤트만 검증하는 단계가 �
 ## 페이지네이션과 조건 처리
 
 - 결과는 폴링 없이 SSE 한 번이다. `flightFilter.limit`·`skip` 으로 운임 묶음을 자르고, `limit` 은 응답 크기에 직접 영향을 준다.
-- 직항(`isNonstop`)·좌석 등급(`seatClass`)·항공사·출발 시각·경유 횟수는 서버 필터로 보낸다. 서버가 건 조건은
+- 직항(`isNonstop`)·좌석 등급(`seatClass`)·항공사·출발 시각·경유 횟수(`viaCount`, `--stops`)·소요시간(`flightDurationSeconds`)·가격대(`minFare`)·같은 항공사(`isSameAirlines`)는 서버 필터로 보낸다. 서버가 건 조건은
   [공통 기준](../provider-conventions.md#서버-필터와-클라이언트-후처리)대로 다시 거르지 않는다.
 - 운임 종류(`fareTypes` 필터)로 `A01` 만 달라고 할 수 있는지는 구현할 때 확인한다.
 
@@ -365,5 +425,7 @@ SSE 응답은 한 줄씩 읽어 마지막 이벤트만 검증하는 단계가 �
 번들의 GraphQL 문서(`{kind:"Document",…}`)와 `searchFlights` 본문 zod 스키마가 출발점이다. 첫 화면(`https://flight.naver.com/`)이 열리고 `NNB` 쿠키가 생기는지 →
 그 페이지에서 UA·Accept-Language 를 따로 넣지 않은 `fetch` 가 200(GraphQL)·201(SSE)인지 → SSE 이벤트 구조와 완료 표시 → 캐시 조회(`initialRequest`·`version`) → `fareType` 코드 → `getOtaList` 변수 순으로 확인한다.
 `fare_rules` 가 늘 빠지거나 "운임 조건을 받지 못해" `notes` 가 이어지면 `getPriceTransparency` 문서·변수부터 본다 (매일 감시는 명령이 성공으로 끝나 이 실패를 잡지 못한다).
+경유 횟수·소요시간·가격대·같은 항공사 필터(`viaCount`·`flightDurationSeconds`·`minFare`·`isSameAirlines`)와 오는 편 정렬 키가 바뀌어 무시되면 조건 없는 결과가 그대로 나와 다른 검색으로는 모른다. `--stops 1` 결과의 `stops` 가 모두 1 인지, `--max-price` 결과가 상한 안인지 본다.
+`priceGraph` 의 쿼리 문서와 `searchKey` 형식은 국제선 결과·상세 화면 번들의 `GET_PRICE_GRAPH` 에서 본다. `getOtaList` 의 `isKoreanWebsite`·`isCsCenter`·`isCsCenterEmail`, `minPricesByDate` 의 `airlineCodes`·`stops`, `minPricesByDestination` 의 `origin`·`airlineCodes`·`duration` 은 쿼리에 더한 선택 필드이고, 검색 응답의 `segments[].hiddenStops`·`fareMappings[].curation` 은 이름이 바뀌면 `stops`·`tags` 가 조용히 어긋나거나 빠진다.
 `getOtaList` 문서와 변수를 만드는 함수(`otaFares` 를 채우는 곳)는 첫 화면 번들이 아니라 국제선 상세 페이지 번들
 (`_buildManifest.js` 의 `/flights/international/detail/[...routes]`)에 있다. 경로에 `[]` 가 있어 curl 은 `-g` 로 받는다.

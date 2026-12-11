@@ -11,7 +11,7 @@ README 로고 `docs/logo.svg` 는 `scripts/logo/build_logo.py` 로 만든다. �
 매일 새벽 두 소스의 모든 CLI 명령을 실제로 불러 보는 감시는 `scripts/monitor/` 와 `.github/workflows/api-monitor.yml` 이다 ([매일 API 감시](docs/development/README.md#매일-api-감시)).
 
 **지금 상태: 두 소스 모두 구현.** 네이버·스카이스캐너 모두 `search airports`·`search flights`·`flight`·`calendar`·`explore` 가 실제 API 로
-동작한다.
+동작한다. 네이버는 국제선 가격 변동 `price-history` 도 된다.
 
 ## 구조
 
@@ -21,7 +21,7 @@ README 로고 `docs/logo.svg` 는 `scripts/logo/build_logo.py` 로 만든다. �
 | `core/http.py` | `BaseHTTPClient` — httpx 클라이언트 수명주기, 소스별 브라우저 설정(`browser_*` 클래스 변수)과 transport 만들기(`browser_transport()`), 재시도 술어(`RETRYABLE_TRANSPORT_ERRORS`), `raise_for_status` |
 | `core/browser.py` | `BrowserTransport` — httpx 요청을 사이트 첫 화면을 연 Chromium(scrapling) 안의 fetch 로 보낸다. 첫 화면 열기·준비 쿠키, 쿠키 남기기·브라우저 기록 폴더 이어 쓰기, 첫 화면 요청 세기, `install-browser`(`install_chromium`), 브라우저 전송 오류(`CorsBlockedError`·`CertificateError`·`BrowserUnavailableError`) |
 | `core/ratelimit.py` | 프로세스 간 공유 요청 제한 (`RateLimiter`, `RateLimitedError`), 상태 디렉터리(`state_dir`)와 그 안의 JSON 쓰기(`write_json_atomic`) |
-| `core/flight.py` | 항공권 검색 조건 베이스(`FlightConditions`), 공통 출력 모델(`Airport`, `SearchLeg`, `Segment`, `Journey`, `Itinerary`, `Offer`, `CalendarDay`, `Destination`)과 해당 없는 키·요약(`--brief`)에서 뺄 키 빼기(`FlightModel`), 판매처 운임 묶음 펴기(`shown_offers`), 달력 싼 날 고르기(`cheapest_days`), 날짜·시각 변환, 입력 공항 해석 묶기(`resolve_inputs`·`resolve_route`)·후보 고르기(`pick_place`) |
+| `core/flight.py` | 항공권 검색 조건 베이스(`FlightConditions`), 공통 출력 모델(`Airport`, `SearchLeg`, `TechnicalStop`, `Segment`, `Journey`, `Itinerary`, `Offer`, `CalendarDay`, `Destination`)과 해당 없는 키·요약(`--brief`)에서 뺄 키 빼기(`FlightModel`), 판매처 운임 묶음 펴기(`shown_offers`), 달력 싼 날 고르기(`cheapest_days`), 날짜·시각 변환, 입력 공항 해석 묶기(`resolve_inputs`·`resolve_route`)·후보 고르기(`pick_place`) |
 | `core/errors.py` | `BaenggipyoError` 계열 — CLI 가 `{"error": {...}}` 로 내보내는 에러. 다시 찾은 검색에 없는 항공권의 에러 고르기(`fare_missing_error`: 매진 또는 검색 미완료) |
 | `core/schema.py` | `RequestModel` (`extra='forbid'`) / `ResponseModel` (`extra='allow'`), 응답 값으로 만드는 요청 모델 구간(`built_from_response`) |
 | `core/korean.py` | 한글 이름 뒤 조사 고르기 (`particle`, `quoted`). [코드 형식 §1](docs/development/code-style.md#1-언어) 규칙용이라 지금 호출부가 없어도 지우지 않는다 |
