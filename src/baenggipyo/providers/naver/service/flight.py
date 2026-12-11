@@ -20,6 +20,7 @@ from baenggipyo.core.flight import (
     SearchLeg,
     SearchSummary,
     Segment,
+    TechnicalStop,
     compact_datetime,
     seconds_to_minutes,
 )
@@ -244,17 +245,28 @@ def _journey(itinerary: NaverItineraryModel, airlines: dict[str, str]) -> Journe
             duration_minutes=seconds_to_minutes(segment.flight_duration),
             # 기종을 모르면 빈 문자열로 준다 (2026-10-15 ICN→KIX 10편 중 5편). 모름은 null 로 낸다
             aircraft=segment.aircraft_code or None,
+            # 한 구간 안에서 내렸다 뜨는 경유. 웹은 경유 횟수에 센다 (2026-12-05 인천→아디스아바바 CZ338+CZ8095 웹 '경유 2', 숨은 경유 없이 세면 1)
+            technical_stops=[
+                TechnicalStop(airport=stop.airport_code or None, duration_minutes=seconds_to_minutes(stop.duration))
+                for stop in segment.hidden_stops or []
+            ] or None,
         )
         for segment in itinerary.segments
     ]
+    # 지나는 순서대로: 구간 안의 숨은 경유, 그다음 (마지막 구간이 아니면) 그 구간의 도착 공항
+    stopover_airports: list[str | None] = []
+    for index, segment in enumerate(segments):
+        stopover_airports.extend(stop.airport for stop in segment.technical_stops or [])
+        if index < len(segments) - 1:
+            stopover_airports.append(segment.arrival_airport)
     return Journey(
         departure_airport=segments[0].departure_airport,
         arrival_airport=segments[-1].arrival_airport,
         departure_at=segments[0].departure_at,
         arrival_at=segments[-1].arrival_at,
         duration_minutes=seconds_to_minutes(itinerary.duration),
-        stops=len(segments) - 1,
-        stopover_airports=[segment.arrival_airport for segment in segments[:-1]],
+        stops=len(stopover_airports),
+        stopover_airports=stopover_airports,
         segments=segments,
     )
 

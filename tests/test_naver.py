@@ -18,6 +18,7 @@ from baenggipyo.providers.naver.api.response.flight import (
     NaverBookingOptionsResponseModel,
     NaverFareModel,
     NaverFlightInternationalSearchFlightsResponseModel,
+    NaverItineraryModel,
     NaverPriceTransparencyResponseModel,
 )
 from baenggipyo.providers.naver.service.common import (
@@ -33,6 +34,7 @@ from baenggipyo.providers.naver.service.domestic import (
 )
 from baenggipyo.providers.naver.service.flight import (
     NaverItineraryDetail,
+    _journey,
     card_discount_fare,
     flight_id,
     general_fare,
@@ -344,6 +346,26 @@ def test_event_discount_is_the_price_and_regular_fare_is_kept(monkeypatch: pytes
     assert (discounted['regular_price_per_adult_krw'], discounted['regular_total_price_krw']) == (288600, 488600)
     assert (plain['price_per_adult_krw'], plain['total_price_krw']) == (300000, 500000)
     assert 'regular_price_per_adult_krw' not in plain and 'regular_total_price_krw' not in plain
+
+
+# --- 경유 ---
+
+def test_hidden_stop_counts_as_a_stop_in_the_order_flown() -> None:
+    # 웹은 한 구간 안에서 내렸다 뜨는 경유(hiddenStops)도 경유 횟수에 센다 (2026-12-05 인천→아디스아바바 CZ338+CZ8095: 웹 '경유 2'). 값은 모두 가상이다
+    def point(airport: str, date_time: str) -> dict[str, str]:
+        return {'airportCode': airport, 'dateTime': date_time}
+
+    itinerary = NaverItineraryModel.model_validate({'itineraryId': '20270110ICNADDXX0001+20270110KULADDXX0002', 'duration': 1200, 'segments': [
+        {'departure': point('ICN', '202701100800'), 'arrival': point('KUL', '202701101400'), 'marketingCarrier': {'airlineCode': 'XX', 'flightNumber': '0001'},
+         'hiddenStops': []},
+        {'departure': point('KUL', '202701101700'), 'arrival': point('ADD', '202701102300'), 'marketingCarrier': {'airlineCode': 'XX', 'flightNumber': '0002'},
+         'hiddenStops': [{'airportCode': 'SIN', 'duration': 5700}]},
+    ]})
+    journey = _journey(itinerary, {})
+    assert (journey.stops, journey.stopover_airports) == (2, ['KUL', 'SIN'])
+    assert journey.segments[0].technical_stops is None
+    assert journey.segments[1].technical_stops is not None
+    assert [(stop.airport, stop.duration_minutes) for stop in journey.segments[1].technical_stops] == [('SIN', 95)]
 
 
 # --- 항공권 ID ---
