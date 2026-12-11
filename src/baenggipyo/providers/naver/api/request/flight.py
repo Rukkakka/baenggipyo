@@ -23,7 +23,8 @@ from typing import (
 )
 
 
-# getOtaList(bookingOptions) 에서 쓰는 필드만 남겼다. 판매처 연락처·사업자 정보는 내보내지 않으므로 받지도 않는다
+# getOtaList(bookingOptions) 에서 쓰는 필드만 남겼다. 판매처 연락처·사업자 정보는 내보내지 않으므로 받지도 않는다.
+# isCsCenter·isCsCenterEmail·isKoreanWebsite 는 웹이 해외업체에 붙이는 "한국어 CS·사이트" 안내용 참·거짓만 받는다 (연락처는 받지 않는다)
 BOOKING_OPTIONS_QUERY: str = """
 query getOtaList($curations: [String!]!, $device: DeviceType!, $isFareLoadCompleted: Boolean, $otaFares: [OtaFareInput!]!, $scheduleIds: [String!]!, $searchParams: SearchParamsInput!) {
   bookingOptions(input: {curations: $curations, device: $device, isFareLoadCompleted: $isFareLoadCompleted, otaFares: $otaFares, scheduleIds: $scheduleIds, searchParams: $searchParams, searchType: INTERNATIONAL}) {
@@ -35,6 +36,9 @@ query getOtaList($curations: [String!]!, $device: DeviceType!, $isFareLoadComple
       expName
       fare
       fareType
+      isCsCenter
+      isCsCenterEmail
+      isKoreanWebsite
       otaId
       otaType
       rank

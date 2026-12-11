@@ -472,6 +472,19 @@ class SearchSummary(BaseModel):
     ]
 
 
+class TechnicalStop(FlightModel):
+    """비행기를 갈아타지 않고 중간 공항에 내렸다 다시 뜨는 경유 하나 (같은 편명으로 이어지는 구간 안의 경유)."""
+
+    airport: Annotated[
+        str | None,
+        Field(description='내렸다 뜨는 공항 IATA 코드 (모르면 null)')
+    ]
+    duration_minutes: Annotated[
+        int | None,
+        Field(description='그 공항에 머무는 시간 (분, 모르면 null)')
+    ] = None
+
+
 class Segment(FlightModel):
     """비행 한 번."""
 
@@ -519,6 +532,10 @@ class Segment(FlightModel):
         str | None,
         Field(description='기종')
     ] = None
+    technical_stops: Annotated[
+        list[TechnicalStop] | None,
+        Field(description='이 구간 안에서 비행기를 갈아타지 않고 내렸다 뜨는 경유 (지나는 순서). 그런 경유가 있을 때만 키가 있다. 여정의 stops·stopover_airports 에도 들어간다')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
         if self.operating_airline_code is not None:
@@ -527,7 +544,10 @@ class Segment(FlightModel):
             # 운항 항공사 코드를 모르면(스카이스캐너) 이름으로 가린다. 빼면 이름까지 준 공동운항이 자사편처럼 보인다. 어느 이름이든 모르면
             # 공동운항인지 알 수 없어 뺀다 (판매 항공사 이름을 모를 때 운항 항공사를 달면 자사편이 공동운항처럼 보인다)
             codeshare = self.airline is not None and self.operating_airline is not None and self.operating_airline != self.airline
-        return frozenset() if codeshare else frozenset({'operating_airline_code', 'operating_airline'})
+        omitted = set() if codeshare else {'operating_airline_code', 'operating_airline'}
+        if not self.technical_stops:
+            omitted.add('technical_stops')
+        return frozenset(omitted)
 
     def brief_omitted_fields(self) -> frozenset[str]:
         # 편명·항공사(코드셰어면 운항 항공사)만 남긴다. 코드는 편명 앞에 있고, 공항·시각은 여정과 경유 공항에 있다 (직항이면 여정과 똑같다).
@@ -566,11 +586,11 @@ class Journey(FlightModel):
     ] = None
     stops: Annotated[
         int,
-        Field(ge=0, description='경유 횟수 (0 = 직항)')
+        Field(ge=0, description='경유 횟수 (0 = 직항). 네이버는 비행기를 갈아타지 않고 중간 공항에 내렸다 뜨는 경유(segments[].technical_stops)도 센다')
     ]
     stopover_airports: Annotated[
         list[str | None],
-        Field(description='경유 공항 코드 (직항이면 [], 모르는 공항은 null)')
+        Field(description='경유 공항 코드, 지나는 순서 (직항이면 [], 모르는 공항은 null). 네이버는 갈아타지 않고 내렸다 뜨는 공항도 넣는다')
     ]
     segments: Annotated[
         list[Segment],
@@ -719,13 +739,25 @@ class CalendarDay(FlightModel):
         int | None,
         Field(description='그날 성인 1명 최저가 (원, 추정가). 왕복이면 왕복 합계')
     ] = None
+    airline_codes: Annotated[
+        list[str] | None,
+        Field(description='그날 최저가 항공편의 항공사 IATA 코드. 소스가 줄 때만 키가 있다 (네이버). 소스가 값을 비워 주면 null')
+    ] = None
+    stops: Annotated[
+        int | None,
+        Field(description='그날 최저가 항공편의 경유 횟수 (0 = 직항). 소스가 줄 때만 키가 있다 (네이버). 소스가 값을 비워 주면 null. 네이버는 요약 값이라 갈아타지 않고 내렸다 뜨는 경유를 세지 않아 search flights 의 stops 보다 적을 수 있다')
+    ] = None
     round_trip: Annotated[
         bool,
         Field(exclude=True, description='왕복 달력인지 (출력하지 않음)')
     ] = False
 
     def not_applicable_fields(self) -> frozenset[str]:
-        return frozenset() if self.round_trip else frozenset({'return_date'})
+        # 소스가 채우지 않은 필드(만들 때 인자로 넘기지 않은 것)는 해당 없음이라 키를 뺀다. None 을 명시해 넘기면 모름(null)이다
+        omitted = {name for name in ('airline_codes', 'stops') if name not in self.model_fields_set}
+        if not self.round_trip:
+            omitted.add('return_date')
+        return frozenset(omitted)
 
 
 def cheapest_days(days: list[CalendarDay]) -> list[CalendarDay]:
@@ -771,6 +803,22 @@ class Destination(FlightModel):
         bool | None,
         Field(description='최저가가 직항인지 (모르면 null)')
     ] = None
+    stops: Annotated[
+        int | None,
+        Field(description='최저가 항공편의 경유 횟수 (0 = 직항). 소스가 줄 때만 키가 있다 (네이버). 소스가 값을 비워 주면 null. 네이버는 요약 값이라 갈아타지 않고 내렸다 뜨는 경유를 세지 않아 search flights 의 stops 보다 적을 수 있다')
+    ] = None
+    origin_airport: Annotated[
+        str | None,
+        Field(description='최저가 항공편이 떠나는 공항 IATA 코드 (출발지를 도시로 줬을 때 어느 공항인지). 소스가 줄 때만 키가 있다 (네이버)')
+    ] = None
+    airline_codes: Annotated[
+        list[str] | None,
+        Field(description='최저가 항공편의 항공사 IATA 코드. 소스가 줄 때만 키가 있다 (네이버)')
+    ] = None
+    duration_minutes: Annotated[
+        int | None,
+        Field(description='최저가 항공편의 한 방향 소요시간 (분). 왕복이어도 한 방향 값이다 (네이버 웹 어디든지 카드에 보이는 값). 소스가 줄 때만 키가 있다 (네이버)')
+    ] = None
     departure_date: Annotated[
         str | None,
         Field(description='최저가의 출발 날짜 (YYYY-MM-DD)')
@@ -785,4 +833,8 @@ class Destination(FlightModel):
     ] = False
 
     def not_applicable_fields(self) -> frozenset[str]:
-        return frozenset() if self.round_trip else frozenset({'return_date'})
+        # 소스가 채우지 않은 필드(만들 때 인자로 넘기지 않은 것)는 해당 없음이라 키를 뺀다. None 을 명시해 넘기면 모름(null)이다
+        omitted = {name for name in ('stops', 'origin_airport', 'airline_codes', 'duration_minutes') if name not in self.model_fields_set}
+        if not self.round_trip:
+            omitted.add('return_date')
+        return frozenset(omitted)

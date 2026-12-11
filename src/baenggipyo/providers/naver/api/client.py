@@ -50,6 +50,10 @@ from baenggipyo.providers.naver.api.request.flight import (
     NaverFlightInternationalSearchFlightsRequestPayloadModel,
     NaverPriceTransparencyRequestPayloadModel,
 )
+from baenggipyo.providers.naver.api.request.price_graph import (
+    PRICE_GRAPH_QUERY,
+    NaverPriceGraphRequestPayloadModel,
+)
 from baenggipyo.providers.naver.api.response.airport import (
     NaverAutocompleteLocationsResponseModel,
 )
@@ -70,6 +74,9 @@ from baenggipyo.providers.naver.api.response.flight import (
     NaverBookingOptionsResponseModel,
     NaverFlightInternationalSearchFlightsResponseModel,
     NaverPriceTransparencyResponseModel,
+)
+from baenggipyo.providers.naver.api.response.price_graph import (
+    NaverPriceGraphResponseModel,
 )
 from baenggipyo.providers.naver.api.stream import (
     alast_event,
@@ -133,11 +140,17 @@ class NaverClient(BaseHTTPClient):
 
     API 는 `flight-api.naver.com` 하나다. 항공권 검색만 REST(SSE) `POST /flight/international/searchFlights`·
     `/flight/domestic/searchFlights` 이고, 공항
-    자동완성·판매처·달력·어디든지는 `POST /graphql` 이다. GraphQL 인트로스펙션이 막혀 있어 쿼리 문자열은 사이트 번들의 것을
+    자동완성·판매처·달력·어디든지·가격 변동은 `POST /graphql` 이다. GraphQL 인트로스펙션이 막혀 있어 쿼리 문자열은 사이트 번들의 것을
     필요한 필드만 남겨 쓴다 (`api/request/`). GraphQL 실패는 HTTP 200 의 `errors` 로 오며 여기서 판정하지 않는다.
 
     action id 는 GraphQL 루트 필드 이름을 snake_case 로 쓴다 (`autocompleteLocations` → `autocomplete_locations`,
     사이트 오퍼레이션 이름이 `getOtaList` 인 `bookingOptions` → `booking_options`, `getPriceTransparency` 인 `priceTransparency` → `price_transparency`). REST 는 경로 세그먼트를 잇는다.
+
+    가격 변동 그래프는 `priceGraph`(웹 오퍼레이션 이름 `GET_PRICE_GRAPH`)이고 로그인 없이 호출된다 (2026-12-05). 변수는 `searchKey`
+    (좌석 코드 한 글자 + 구간마다 `<출발일 YYYYMMDD><출발 코드><도착 코드>`, 예 `Y20261217ICNNRT20261221NRTICN`)·`includeEventFare`(웹 기본 true)·
+    `nonstop`·`period`(웹은 60)·`departureLocationType`·`arrivalLocationType`(첫 구간, 소문자 `airport`·`city`)이다.
+    응답 `averageLowestFare` 는 소수로 올 수 있고, `fares[].lowestFare` 는 값이 없는 날 null 이다 (비즈니스석). 같은 일정의 지난 60일
+    날짜별 검색 최저가이지 지금 살 수 있는 가격이 아니다.
 
     브라우저 `User-Agent` 와 `Accept-Language` 가 둘 다 없으면 모든 요청이 본문 없는 500 이다 (2026-10-11 실측). 브라우저가 늘 붙인다.
 
@@ -508,6 +521,32 @@ class NaverClient(BaseHTTPClient):
     ) -> NaverMinPricesByDateResponseModel:
         """Async variant of `run_request_min_prices_by_date`."""
         return await self._agraphql('minPricesByDate', MIN_PRICES_BY_DATE_QUERY, payload, NaverMinPricesByDateResponseModel)
+
+    @naver_retry
+    def run_request_price_graph(
+        self,
+        payload: NaverPriceGraphRequestPayloadModel
+    ) -> NaverPriceGraphResponseModel:
+        """Get the price history graph via `POST /graphql` (`GET_PRICE_GRAPH`, `priceGraph`).
+
+        Same retry behaviour as `run_request_flight_international_search_flights`. 지금 살 수 있는 가격이 아니라 지난 검색에서
+        모은 날짜별 최저가다.
+
+        Args:
+            payload: 검색 키(좌석 코드·구간별 날짜와 코드), 직항, 기간(일), 첫 구간의 출발·도착 종류.
+
+        Returns:
+            NaverPriceGraphResponseModel: 평균과 날짜별 최저가 또는 `errors`.
+        """
+        return self._graphql('GET_PRICE_GRAPH', PRICE_GRAPH_QUERY, payload, NaverPriceGraphResponseModel)
+
+    @naver_retry
+    async def arun_request_price_graph(
+        self,
+        payload: NaverPriceGraphRequestPayloadModel
+    ) -> NaverPriceGraphResponseModel:
+        """Async variant of `run_request_price_graph`."""
+        return await self._agraphql('GET_PRICE_GRAPH', PRICE_GRAPH_QUERY, payload, NaverPriceGraphResponseModel)
 
     @naver_retry
     def run_request_min_prices_by_destination(

@@ -15,8 +15,9 @@
 | `search airports` | 공항·도시 IATA 코드 찾기 | 이름 또는 코드 | 1 | `search flights`, `calendar`, `explore` |
 | `search flights` | 편도·왕복·다구간 항공권 (국내선은 편도·왕복) | 출발·도착과 날짜 | 공항 입력마다 1 + 1~2 (국제선 10~20초, 국내선 수 초) | `flight` |
 | `flight` | 항공권의 판매처별 가격·예약 링크 | 항공권 ID (국내선 왕복은 둘) | 2~4 (국내선 왕복이 가장 많다. 만료됐으면 더). 국제선은 운임 조건 조회로 출력한 판매처 운임 중 조회 주소가 있는 판매처·주소마다 1 더 (많아야 `--limit` 회, 기본 10) | — |
-| `calendar` | 한 달의 날짜별 최저가 (추정가) | 출발·도착과 달 | 3 | `search flights` |
+| `calendar` | 날짜별 최저가 (추정가). 한 달, 가는 날을 정한 오는 날별(`--depart`), 달을 정하지 않은 싼 순(`--anytime`) | 출발·도착과 달 (또는 가는 날, 또는 `--anytime`) | 3 | `search flights` |
 | `explore` | 어디든지: 목적지별 최저가 (추정가) | 출발지와 달 | 2 | `calendar`, `search flights` |
+| `price-history` | 같은 일정의 지난 60일 가격 변동 (국제선만, 지금 살 수 있는 가격이 아님) | 출발·도착과 날짜 | 공항 입력마다 1 + 1 | — |
 
 표의 요청 수는 명령이 보내는 API 요청 수다. `limits` 에는 CORS 사전 요청 때문에 대개 두 배가, 첫 화면을 새로 열 때(30분마다)는 몇 건이 더 쌓인다 (예: `search airports` 가 2, 첫 화면을 새로 열면 5). 자세한 것은 [요청 제한](common.md#요청-제한과-limits)에 있다.
 
@@ -26,6 +27,7 @@
 항공권 찾기   search airports ─▶ search flights ─▶ flight
 날짜 고르기   calendar ─▶ search flights --depart <싼 날> ─▶ flight
 목적지 고르기 explore ─▶ calendar / search flights
+싼지 견주기   search flights ─▶ price-history (국제선)
 ```
 
 ### 출발지·도착지 넣는 법
@@ -69,17 +71,24 @@ baenggipyo naver search airports 오사카
 | | `--leg` | 다구간 구간 `출발-도착-YYYY-MM-DD`. 구간마다 반복. `<출발> <도착>`·`--depart`·`--return` 과 함께 쓰지 않는다 |
 | 승객 | `--adults` / `--children` / `--infants` | 성인(1~9, 기본 1)·소아(만 2~11세)·유아(만 2세 미만, 성인 수 이하). 모두 9명까지 |
 | 조건 | `--cabin` | `일반석`·`프리미엄일반석`·`비즈니스석`·`일등석`. 기본은 웹과 같이 국제선 `일반석`, 국내선 전체(`search.cabin` 이 `전체`). 영어 `economy`·`premium_economy`·`business`·`first` 도 받는다 |
-| | `--direct` | 직항만 |
+| | `--direct` | 직항만. 웹 "직항만" 과 같아 한 편명 안에서 갈아타지 않고 내렸다 뜨는 편도 `stops: 0` 직항으로 온다 (그런 편까지 빼려면 국제선 `--stops 0`) |
+| | `--stops` | 경유 횟수만: `0`(직항)·`1`·`2`(2회 이상). 반복하거나 쉼표 (`--stops 0,1`). 한 구간 안에서 갈아타지 않고 내렸다 뜨는 경유도 센다. 국제선만. `--direct` 와 `--stops 1`·`2` 는 함께 못 쓴다 |
+| | `--max-duration` | 구간마다 소요시간 상한 (시간, 0.5~100, `10.5` 처럼 소수 가능. 경유 대기 포함). 왕복이면 가는 편·오는 편 각각에 건다. 국제선만 |
+| | `--min-price` / `--max-price` | 성인 1인 가격 하한·상한 (원). 한쪽만 줘도 된다. 하한이 상한보다 크면 사용법 오류다. 국제선만. 상한은 `seller_count` 에도 영향을 준다 (아래 "가격 상한") |
+| | `--same-airline` | 모든 구간의 항공사가 같은 항공권만 (웹 "동일한 항공사 조합만 보기"). 편도에도 걸린다. 국제선만 |
 | | `--airline` | 항공사 IATA 코드만 (`KE,OZ`). 반복하거나 쉼표 |
 | | `--depart-time` | 가는 편(다구간은 첫 구간) 출발 시각대 `시작시-끝시` (`06-12`, `18-24`). 경계는 0·6·9·12·15·18·21·24시만 받고 시작 시는 넣고 끝 시는 뺀다. 자정을 넘는 시각대(`21-06`)는 받지 않으니(`INVALID_ARGUMENT`) `21-24` 와 `00-06` 으로 두 번 찾는다 |
 | | `--return-time` | 오는 편 출발 시각대. 왕복(구간이 둘인 검색)에서만, 값은 `--depart-time` 과 같다 |
-| 결과 | `--sort` | `가격`·`출발시각`·`소요시간`·`합계`(소아·유아까지 모든 승객 합계 순). 기본은 웹과 같이 국제선 `가격`, 국내선 가는 편 출발시각 빠른 순·오는 편 늦은 순. 국내선에 `출발시각` 을 주면 두 방향 모두 빠른 순이다 (웹에서 두 방향 모두 "출발시각 빠른 순" 을 고른 것과 같다). 영어 `price`·`departure`·`duration`·`total` 도 받는다 |
+| 결과 | `--sort` | `가격`·`출발시각`·`소요시간`·`합계`(소아·유아까지 모든 승객 합계 순)·`오는편출발시각`·`오는편소요시간`(오는 편 기준, 왕복 국제선만). 기본은 웹과 같이 국제선 `가격`, 국내선 가는 편 출발시각 빠른 순·오는 편 늦은 순. 국내선에 `출발시각` 을 주면 두 방향 모두 빠른 순이다 (웹에서 두 방향 모두 "출발시각 빠른 순" 을 고른 것과 같다). 영어 `price`·`departure`·`duration`·`total`·`return_departure`·`return_duration` 도 받는다 |
+| | `--desc` | 정렬을 내림차순으로 (가격 높은 순, 출발 늦은 순, 소요시간 긴 순). 국제선만이고 `--sort 합계` 와는 함께 못 쓴다 |
 | | `--limit` | 돌려줄 항공권 수 (1~50, 기본 10) |
 | | `--card` | 카드·간편결제 할인 운임도 받는다 (네이버 웹의 카드혜택 켬). 국제선만이고, 국내선은 늘 카드 할인을 따로 낸다 (국내선에 주면 무시한다) |
 | | `--brief`(기본) / `--full` | 기본은 고르는 데 필요한 키만 낸다. `--full` 이면 구간별 공항·시각·기종, 항공권 `url` 까지 ([응답 줄이기](common.md#응답-줄이기)) |
 
-조건(직항·좌석·항공사·출발 시각대)과 정렬(`합계` 제외)은 네이버 서버가 건다. "오전 출발"처럼 시각대가 정해졌으면 `--limit` 을 늘려 직접 고르지 말고
-`--depart-time`·`--return-time` 을 쓴다 (서버가 그 시각대에서 싼 순으로 준다).
+조건(직항·경유 횟수·좌석·항공사·출발 시각대·소요시간·가격대·같은 항공사)과 정렬(`합계` 제외)은 네이버 서버가 건다. "오전 출발"처럼 시각대가 정해졌으면 `--limit` 을 늘려 직접 고르지 말고
+`--depart-time`·`--return-time` 을 쓴다 (서버가 그 시각대에서 싼 순으로 준다). 경유 횟수·소요시간·가격대·같은 항공사 조건과 오는 편 정렬·`--desc` 도 같다.
+이 옵션들은 국제선만이다. 국내선 노선에 하나라도 주면 `INVALID_ARGUMENT` 이고 `message` 가 준 옵션을 알린다 (예: `국내선 검색에는 쓸 수 없는 옵션입니다: --stops, --desc, --sort 오는편출발시각`). 옵션을 빼고 다시 부른다.
+항공권 ID 에는 이 조건을 담지 않는다. `flight <id>` 는 조건 없이 그 항공권의 모든 판매처를 보여 준다 (`--airline`·시각대와 같다).
 
 반환: `search`(검색 조건과 원 사이트 결과 페이지 `url`), `returned`, `itineraries[]`
 ([공통 항공권 필드](common.md#공통-항공권-필드)). 네이버만 주는 필드:
@@ -91,6 +100,7 @@ baenggipyo naver search airports 오사카
 | `card_discount_price_per_adult_krw` | `--card` 를 줄 때만 나온다. 특정 카드·간편결제로만 받는 **성인 1인** 최저가. 대표 가격보다 싼 할인이 없으면 키가 없다 |
 | `card_discount_name` | 그 결제수단과 조건 (예: `성인/KB국민카드(이용실적 충족시)`) |
 | `card_discount_category` | 분류 (`신용카드(즉시할인)`, `신용카드(실적충족/청구할인)`, `간편결제`) |
+| `tags` | 국제선만. 네이버 웹이 그 항공권에 붙이는 배지. 값은 `예약 많은`·`많이 찾는`·`최저가`·`직항 최저가`·`최단 비행시간` 이고 이 순서다 (웹처럼 "직항 최저가" 는 "최저가" 가 없을 때만). 배지가 있을 때만 키가 있고 `flight`(상세)에는 없다 |
 
 - **대표 가격**(`price_per_adult_krw`, `total_price_krw`)은 어떤 결제수단으로도 받을 수 있는 운임의 최저가이고, 웹이 보여 주는 값처럼 이벤트 할인
   (웹의 'N만원 할인')이 있으면 할인 뒤 가격이다. 승객 유형마다 할인가가 0 보다 크면 할인가, 아니면 정가다. 할인 전 정가는 `regular_*` (`--full`)로 준다.
@@ -115,11 +125,27 @@ baenggipyo naver search airports 오사카
 - 국제선 도시 왕복(`SEL`→`TYO` 등)은 갈 때 내린 공항과 다른 공항에서 돌아오거나(예: 인천 출발 → 하네다 도착 / 나리타 출발 → 인천 도착) 처음 떠난 공항과 다른 공항으로 돌아오는(예: 김포 출발 → 나리타 도착 / 나리타 출발 → 인천 도착) 항공권이 섞일 수 있다. 네이버 웹은 "출도착 동일 공항 요금만 보기" 를 기본으로 켜 빼지만 baenggipyo 는 서버에 그 조건을 보내지 않아 같이 온다 (웹에서 그 체크박스를 끄면 같은 항공권이 보인다). 섞이면 `notes` 로 개수를 알리고, 구간별 공항은 `journeys` 에서 확인한다. 공항 코드(`ICN`↔`NRT`)로 찾으면 서버가 같은 공항 왕복만 준다.
 - 수하물 `baggage_included`: 네이버가 일부만 유료로 알려도(`PARTIAL`) 웹처럼 `false`(불포함)다.
 - 판매처가 60초 안에 다 응답하지 않으면 받은 데까지 돌려주고 `notes` 로 알린다.
+- **경유(`stops`·`stopover_airports`)** 는 네이버 웹의 "경유 N" 과 같게 센다. 한 구간 안에서 비행기를 갈아타지 않고 중간 공항에 내렸다 뜨는 경유(같은 편명으로 이어지는 기착)도
+  세고, 그 구간의 `technical_stops`(`airport`, `duration_minutes`)로 알린다 (그런 경유가 있을 때만 키가 있고 요약(`--brief`)에서도 남는다). 지나는 순서대로 `stopover_airports` 에
+  들어가므로 `stops` 가 구간 수 - 1 보다 클 수 있다. 네이버가 공항이나 머무는 시간을 주지 않으면 그 값은 `null` 이다 (그래도 경유 횟수에는 센다). `--stops` 는 서버가 숨은 경유까지 세어 거른다.
+  `--direct` 는 다르다. 웹 "직항만" 과 같은 조건이라 네이버가 그런 편을 숨은 경유 없이 직항으로 준다 (웹도 그 화면에서는 "직항" 으로 그린다). 내렸다 뜨는 편까지 빼려면 `--stops 0` 을 쓴다.
+  ```json
+  {"airline": "중국남방항공", "flight_number": "CZ8095", "technical_stops": [{"airport": "CSX", "duration_minutes": 150}]}
+  ```
+- **가격 상한**(`--max-price`): 네이버가 항공권을 고를 뿐 아니라 항공권 안에서 상한을 넘는 판매처 운임도 빼고 준다. 그래서 `seller_count` 가 **상한 안의 판매처 수**가 되고
+  (판매처 23곳이던 항공권이 1곳으로 올 수 있다), 결과가 있으면 `notes` 로 알린다. 모든 판매처는 `flight` 로 확인한다. `--card` 와 함께면 모든 결제수단 운임이 상한을 넘어 빠지고 카드 할인 운임만
+  남은 항공권이 대표 가격 `null`·`card_discount_*` 만 있는 항공권으로 올 수 있다 (이때 `notes` 가 `flight` 에 `--card` 를 줘서 확인하라고 한다). 하한(`--min-price`)은 항공권만 고르고 판매처 수는 그대로다.
+- **오는 편 정렬**(`--sort 오는편출발시각`·`오는편소요시간`)은 왕복에만 쓴다. `--desc` 는 가격·출발시각·소요시간 정렬을 거꾸로 세운다.
+- 조건에 맞는 항공권이 없으면 `itineraries` 가 `[]` 이고 안내가 직항·경유 횟수·항공사·시각대·소요시간·가격대·좌석 등급 조건이나 날짜를 바꿔 보라고 한다.
+- 옵션 오류: 사용법 오류(exit 2, 서버를 부르기 전)는 `--direct` 와 `--stops 1`·`2` 함께, `--min-price` 가 `--max-price` 보다 큼, `--sort 합계 --desc`, 구간이 하나(편도)이거나 셋 이상인
+  검색에 오는 편 정렬이다. `INVALID_ARGUMENT` 는 구간이 둘이어도 왕복이 아닌 다구간에 오는 편 정렬(`오는 편 정렬은 왕복에만 씁니다`)과 국내선 노선에 국제선 전용 옵션을 준 경우다.
 
 ```bash
 baenggipyo naver search flights ICN NRT --depart 2026-11-15 --return 2026-11-20
 baenggipyo naver search flights SEL OSA --depart 2026-12-01 --direct --adults 2 --limit 5
 baenggipyo naver search flights --leg ICN-NRT-2026-11-15 --leg KIX-ICN-2026-11-20
+baenggipyo naver search flights ICN ADD --depart 2026-12-17 --stops 0,1 --limit 30
+baenggipyo naver search flights ICN NRT --depart 2026-12-17 --return 2026-12-21 --max-duration 2.5 --min-price 480000 --max-price 600000 --same-airline --sort 오는편출발시각 --desc --limit 20
 ```
 
 ### 국내선 (김포↔제주 등)
@@ -142,6 +168,7 @@ baenggipyo naver search flights --leg ICN-NRT-2026-11-15 --leg KIX-ICN-2026-11-2
 - 카드 할인은 `card_discount_name` 이 카드 이름과 조건(`KB국민카드(이용실적 충족시)`)이고, `card_discount_category` 는 `카드 할인` 이거나
   분류 이름을 모르는 할인(실적 조건 할인 등)이면 `null` 이다.
 - 좌석은 주지 않으면 전체이고, `--cabin 일반석`(특가·할인·일반석) 또는 `비즈니스석` 만 된다. `--direct` 는 의미가 없다 (모두 직항).
+- 국제선 전용 옵션(`--stops`·`--max-duration`·`--min-price`·`--max-price`·`--same-airline`·`--desc`·오는 편 정렬)을 주면 `INVALID_ARGUMENT` 다 ([옵션 표 아래](#2-search-flights--항공권-찾기) 참고).
 - `total_price_krw` 는 성인·소아 1인 운임 × 인원의 합이다. 유아 운임은 네이버가 계산에 넣지 않아 유아가 있으면 `null` 이다.
 - `price_per_child_krw` 는 대표 운임의 소아 1인 요금이다. 소아를 넣어 찾았을 때만 키가 있고(`search flights`·`flight` 의 `flights[]`), 그 판매처가
   소아 운임을 주지 않으면 `null` 이다. 유아가 있어 합계가 `null` 이면 성인·소아 1인 요금 × 인원으로 유아를 뺀 금액을 알 수 있다.
@@ -163,7 +190,7 @@ baenggipyo naver flight <가는 편 id> <오는 편 id>
 | `--card` | 카드·간편결제 할인 운임도 받는다 (국제선만). 주지 않으면 모든 결제수단 운임만 나온다 (웹 상세 기본 '성인/모든 결제수단'과 같다). `search flights --card` 로 찾은 항공권, 특히 대표 가격이 `null` 이고 `card_discount_*` 만 있는 것은 `flight` 에도 `--card` 를 준다. 안 주면 카드 운임을 받지 않아 `FARE_UNAVAILABLE` 이 날 수 있고 hint 가 `--card` 를 권한다 |
 
 반환: 항공권 필드(대표 가격·정가·카드 할인 포함) + `offers[]` — `seller`, `seller_type`(`항공사`·`여행사`), `total_price_krw`, `price_per_adult_krw`,
-`regular_price_per_adult_krw`·`regular_total_price_krw`(이벤트 할인 전 정가, 할인이 없으면 키 없음, `--full` 과 상관없이 늘), `fare_name`(예: `성인/모든 결제수단`, `성인/현대카드`), `payment_condition`(결제수단 조건이 있을 때만, `--card` 일 때), `baggage_included`, `same_day_free_cancel`(네이버가 "결제당일 무료취소" 로 표시하는 운임일 때만 `true`), `fare_rules`(국제선, 아래), `ad`(광고 운임일 때만 `true`), `url`(네이버를 거쳐 판매처
+`regular_price_per_adult_krw`·`regular_total_price_krw`(이벤트 할인 전 정가, 할인이 없으면 키 없음, `--full` 과 상관없이 늘), `fare_name`(예: `성인/모든 결제수단`, `성인/현대카드`), `payment_condition`(결제수단 조건이 있을 때만, `--card` 일 때), `baggage_included`, `same_day_free_cancel`(네이버가 "결제당일 무료취소" 로 표시하는 운임일 때만 `true`), `fare_rules`(국제선, 아래), `overseas_seller`·`korean_website`·`korean_cs`(국제선, 아래), `ad`(광고 운임일 때만 `true`), `url`(네이버를 거쳐 판매처
 예약 페이지로 가는 링크). 항공권마다 있는 `url`(`search flights --full`·`flight` 맨 위)은 그 항공권을 고른 웹 상세 화면(판매사 선택)이 바로 열리는 링크다 (국제선, `search.url` 은 결과 목록 페이지).
 
 - **`same_day_free_cancel: true`** 는 네이버가 그 운임에 "결제당일 무료취소" 를 표시한다는 뜻이다 (국제선·국내선). 키가 없으면 표시가 없다는 뜻이지 취소가 안 된다는 뜻이 아니다. 국내선 판매처 한 곳이 모든 편을 파는 운임은 고른 편이 모두 환불불가 특가석(`특가석-환불불가`)이 아닐 때, 편마다 다른 판매처 조합의 줄은 그 줄의 편이 환불불가 특가석이 아닐 때만 표시한다. 네이버가 이 표시 칸만 오류로 주면 명령은 실패하지 않고 키 없이 내며 `notes` 로 "결제당일 무료취소 표시를 받지 못해" 라고 알린다 (이때 키가 없는 것은 모름이다).
@@ -178,6 +205,12 @@ baenggipyo naver flight <가는 편 id> <오는 편 id>
   | `mileage_earnable`·`free_seat_selection` | 판매처가 마일리지 적립·사전 좌석 지정 무료를 알렸으면 `true`. 아니면 키가 없다 (안 된다는 뜻이 아니다. 웹도 될 때만 표시한다) |
 
   `fare_rules` 가 있는 운임의 `baggage_included` 는 이 `checked_baggage_pieces` 로 정한다 (1 이상이면 `true`, `0` 이면 `false`, `null` 이면 `null`. 웹 판매처 줄의 위탁 수하물 표시와 같다). 그 운임이 대표 가격 운임이면 맨 위 `baggage_included` 도 같은 값이다. 조회는 출력한 판매처 운임 중 조회 주소가 있는 판매처·주소마다 1회(같은 판매처·주소는 1회, 광고 운임 제외)라 요청이 그만큼 늘고(많아야 출력 운임 수 `--limit` 회. 기본 `--limit 10` 에서 최대 10회라 판매처 요청 간격 1초로 몇 초 느려지고, `--limit` 을 수십으로 늘리면 수십 회라 1분 넘게 걸릴 수 있다. 한 판매처의 운임끼리 조회 주소가 다르면 판매처 수보다 많이 묻는다) 요청 제한을 더 쓴다. 조회가 실패하면 `flight` 는 실패하지 않고 그 운임을 `fare_rules` 없이 내며 `notes` 로 알린다 (판매처 응답 오류는 그 운임만 "판매처 운임 N개의 조건…을 받지 못해", 요청 제한·연결 오류·시간 초과·브라우저 오류나 응답 오류가 연달아 3번이면 남은 조회를 멈추고 "판매처 운임 N개의 조건…은 받지 못했습니다". N 은 `fare_rules` 없이 나간 운임 수이고, 요청 제한이면 몇 초 뒤 다시 부르면 되는지 덧붙인다).
+- **`overseas_seller`·`korean_website`·`korean_cs`** (국제선만, 국내선 `flight` 에는 없다): `overseas_seller` 는 네이버 웹이 "해외업체" 로 표시하는 판매처면 `true`, 아니면 `false`, 판매처 유형을 모르면 `null` 이다.
+  해외업체일 때만 `korean_website`(한국어 사이트 운영)·`korean_cs`(한국어 고객센터 전화나 이메일 운영)가 있고, 해외업체인데 네이버가 그 값을 주지 않으면 `null` 이다. `overseas_seller` 가 `false` 나 `null` 이면 두 키는 없다.
+  `seller_type`(항공사·여행사)은 따로 그대로다. 판매처 연락처는 내지 않는다.
+  ```json
+  {"seller": "Kiwi.com", "seller_type": "여행사", "overseas_seller": true, "korean_website": true, "korean_cs": false, …}
+  ```
 - `offers` 는 네이버가 주는 순서 그대로다 (공식 판매처가 맨 위, 싼 순이 아니다). 웹처럼 광고 운임(`ad`)을 맨 위에, 그다음 모든 결제수단 운임, 결제수단 조건이 있는 운임(`--card`)을 뒤에 둔다.
   `--limit` 에 잘려도 대표 가격 운임(`cheapest_seller` 의 운임)과 가장 싼 운임은 늘 들어가고(앞 운임에 없으면 뒤에서부터 빼고 넣는다. 소아·유아가 있으면 대표 운임은 성인 1인 최저라 합계 최저와 다를 수 있다), 예약 링크(`--offer-urls`)는 가장 싼 운임부터 붙는다. 결제수단 조건 운임(`--card`)은 그 뒤, 광고 운임은 맨 뒤라 `--card` 여도 기본 링크 하나는 대표 가격 운임에 붙는다. `seller_count` 는 `offers` 에 낸 판매처 수다.
   판매처마다 운임(모든 결제수단·카드)이 여럿이라 운임 수보다 적고, 운임이 `--limit` 보다 많으면 `notes` 로 판매처 수와 운임 수를 함께 알린다
@@ -202,13 +235,26 @@ baenggipyo naver flight <가는 편 id> <오는 편 id>
 | 인자·옵션 | 넣을 수 있는 값 |
 | --- | --- |
 | `<출발>`, `<도착>` | IATA 공항·도시 코드 또는 이름 |
-| `--month` | `YYYY-MM` (기본 이번 달) |
-| `--trip-days` | 왕복 여행 일수. 가는 날과 오는 날을 모두 센다 (2박 3일 = 3). 주면 출발일마다 그 일수의 왕복 최저가 |
+| `--month` | `YYYY-MM` (기본 이번 달). `--depart`·`--anytime` 과 함께 못 쓴다 |
+| `--trip-days` | 왕복 여행 일수. 가는 날과 오는 날을 모두 센다 (2박 3일 = 3). 주면 출발일마다 그 일수의 왕복 최저가. `--depart` 와 함께 못 쓴다. `--anytime` 과는 같이 쓰면 그 일수의 왕복이다 |
+| `--depart` | 가는 날 `YYYY-MM-DD` 를 정하고 오는 날별 왕복 최저가를 본다. `--month`·`--trip-days`·`--anytime` 과 함께 못 쓴다 (사용법 오류). 국내선도 된다 |
+| `--anytime` | 달을 정하지 않고 네이버가 주는 범위(약 1년)에서 싼 순으로 본다. `--trip-days` 를 주면 그 일수의 왕복, 없으면 편도. `--month`·`--depart` 와 함께 못 쓴다 |
+| `--limit` | `--anytime` 으로 볼 날 수 (1~100, 기본 20). `--anytime` 과 함께만 쓴다 |
 | `--direct` | 직항만 |
 
-반환: `origin`, `destination`, `trip_type`, `trip_days`(왕복만), `month`, `direct`(`--direct` 로 찾았는지), `returned`, `cheapest_days[]`(싼 순 3일),
-`days[]`(날짜 순) — `date`, `return_date`(왕복만), `min_price_per_adult_krw`(성인 1명, 왕복이면 왕복 합계). 값이 있는 날만 온다. 날마다 직항인지는 네이버가 주지 않는다.
+조회 방식이 셋이다. 기본은 한 달(`--month`), `--depart` 는 가는 날을 하나 고른 오는 날별 왕복 최저가(날짜가 정해졌고 오는 날을 고를 때), `--anytime` 은 달을 정하지 않은 싼 날 찾기다.
 
+반환: `origin`, `destination`, `trip_type`, `trip_days`(여행 일수를 정한 왕복만), `month`(`--anytime` 이면 `null`, `--depart` 이면 키 없음), `depart_date`(`--depart` 일 때만), `direct`(`--direct` 로 찾았는지), `returned`, `cheapest_days[]`(싼 순 3일),
+`days[]` — `date`, `return_date`(왕복만), `min_price_per_adult_krw`(성인 1명, 왕복이면 왕복 합계), `airline_codes`(그날 최저가 항공편의 항공사 IATA 코드 목록), `stops`(그 항공편의 경유 횟수, 0 = 직항). 값이 있는 날만 온다.
+날마다 최저가 항공편의 경유 횟수(`stops`)와 항공사 코드(`airline_codes`)가 붙는다 (네이버가 값을 비워 주면 `null`).
+이 `stops` 는 네이버가 최저가와 함께 준 요약 값(웹 "추천일정" 의 "경유N회")이라, 갈아타지 않고 내렸다 뜨는 경유를 세지 않아 `search flights` 의 `stops` 보다 적을 수 있다.
+
+- 달 조회(`--month`): `days` 는 날짜 순이다.
+- **`--depart`**: 출력에 `depart_date` 가 있고 `month`·`trip_days` 키는 없다. `days` 는 오는 날 순이고 모든 날의 `date` 가 준 가는 날이다. 가격이 없는 행은 뺀다. 값이 없는 노선은 `days: []` 와 안내다.
+  ```json
+  {"date": "2026-12-17", "return_date": "2026-12-18", "min_price_per_adult_krw": 458700, "airline_codes": ["ZE"], "stops": 0}
+  ```
+- **`--anytime`**: `month` 가 `null` 이고 `days` 는 싼 순이다 (같은 값이면 이른 날 먼저). `--limit` 개만 내고, 값이 있는 날이 더 있으면 `notes` 로 전체 일수와 보여 준 일수를 알린다.
 - **실시간 가격이 아니다.** 네이버가 최근 검색에서 모은 최저가이고 카드 할인가가 섞인다. 고른 날은 `search flights` 로 확인한다.
 - 네이버는 지금부터 약 1년 뒤까지만 준다. 그 뒤 달은 비어 오고 `notes` 로 범위 끝 날짜를 알린다 (아직 판매하지 않는 달이라 `search flights` 도
   비어 올 수 있다).
@@ -216,6 +262,8 @@ baenggipyo naver flight <가는 편 id> <오는 편 id>
 ```bash
 baenggipyo naver calendar ICN 도쿄 --month 2026-11
 baenggipyo naver calendar SEL OSA --month 2026-12 --trip-days 4
+baenggipyo naver calendar ICN NRT --depart 2026-12-17
+baenggipyo naver calendar ICN NRT --trip-days 4 --anytime --limit 5
 ```
 
 ## 5. `explore` — 어디든지
@@ -233,6 +281,13 @@ baenggipyo naver calendar SEL OSA --month 2026-12 --trip-days 4
 
 반환: `origin`, `trip_type`, `month`, `trip_days`(왕복만), `returned`, `destinations[]` — `code`(목적지 공항 IATA 코드), `city`, `country_code`,
 `min_price_per_adult_krw`(성인 1명, 왕복이면 왕복 합계), `direct`, `departure_date`, `return_date`(왕복만). `country`(나라 이름)는 네이버가 주지 않아 `null` 이다.
+목적지마다 최저가 항공편의 `stops`(경유 횟수, 0 = 직항), `origin_airport`(떠나는 공항. 서울처럼 도시로 물으면 `ICN` 인지 `GMP` 인지), `airline_codes`(항공사 IATA 코드 목록),
+`duration_minutes`(한 방향 소요시간, 분. 왕복이어도 한 방향 값이다)가 붙는다. 이 네 필드는 네이버만 준다.
+`stops`(와 그것으로 정하는 `direct`)는 [`calendar`](#4-calendar--날짜별-최저가) 처럼 네이버가 준 요약 값이라 갈아타지 않고 내렸다 뜨는 경유를 세지 않을 수 있다.
+
+```json
+{"code": "KIX", "city": "오사카", "country": null, "country_code": "JP", "min_price_per_adult_krw": 68320, "direct": true, "stops": 0, "origin_airport": "GMP", "airline_codes": ["MM"], "duration_minutes": 105, "departure_date": "2027-03-04"}
+```
 
 - 실시간이 아닌 추정가다 (`calendar` 와 같다).
 - 조건에 맞는 목적지를 모두 받아(웹과 같다) 싼 순으로 자른다 (`--limit` 최대 100). 웹 어디든지처럼 소요시간 24시간 이하·가격 1만~300만 원·지도에 놓을 수 있는 목적지만 받는다. 최저가를 주지 않은 목적지는 빼고 그 수를 `notes` 로 알린다.
@@ -245,4 +300,36 @@ baenggipyo naver calendar SEL OSA --month 2026-12 --trip-days 4
 ```bash
 baenggipyo naver explore 서울 --month 2026-11 --trip-days 4
 baenggipyo naver explore 청주 --month 2027-01 --trip-days 4 --country JP
+```
+
+## 6. `price-history` — 가격 변동
+
+같은 일정을 지난 60일 동안 날짜별로 검색했을 때의 최저가와 평균을 준다. 네이버 웹 국제선 결과·상세 화면의 "항공권 가격 변동 그래프" 와 같은 값이다. 국제선 편도·왕복만이다.
+
+| 인자·옵션 | 넣을 수 있는 값 |
+| --- | --- |
+| `<출발>`, `<도착>` | IATA 공항·도시 코드 또는 이름 |
+| `--depart` | 가는 날 `YYYY-MM-DD` (필수) |
+| `--return` | 오는 날. 주면 왕복 |
+| `--cabin` | `일반석`(기본)·`프리미엄일반석`·`비즈니스석`·`일등석`. 영어 별칭도 받는다 |
+| `--direct` | 직항만의 최저가로 본다 |
+
+반환: `origin`, `destination`, `trip_type`, `depart_date`, `return_date`(왕복만), `cabin`, `direct`, `period_days`(60), `average_price_per_adult_krw`, `returned`(돌려준 날 수),
+`days[]` — `date`, `lowest_price_per_adult_krw` (검색한 날짜 순).
+
+```json
+{"origin": "ICN", "destination": "NRT", "trip_type": "왕복", "depart_date": "2026-12-17", "return_date": "2026-12-21", "cabin": "일반석", "direct": false, "period_days": 60, "average_price_per_adult_krw": 368440, "returned": 60, "days": [{"date": "2026-10-06", "lowest_price_per_adult_krw": 299900}, …, {"date": "2026-12-04", "lowest_price_per_adult_krw": 446500}]}
+```
+
+- **`days[].date` 는 여행 날짜가 아니라 그 일정을 검색한 날이다.** 값은 그날 네이버에서 그 일정을 검색했을 때의 최저가다 (성인 1인, 왕복이면 왕복 합계). **지금 살 수 있는 가격이 아니다.**
+  지금 가격은 `search flights` 로 보고, 이 값은 평소보다 싼지 비싼지 견주는 데 쓴다.
+- `days` 에는 가격이 기록된 날만 있다. 그날 그 일정을 검색한 기록이 없는 날은 빠지므로 60일보다 적을 수 있다 (비즈니스석 인천↔나리타는 11일). 기록이 없는 일정은 `days: []`·`returned: 0`·평균 `null` 과 안내이고 에러가 아니다. `--direct` 는 직항 비행편이 없는 노선이어도 비고 (인천→말레·레이캬비크), 그때는 그 까닭도 안내한다.
+- 평균은 네이버가 준 값을 원 단위로 반올림한 것이다 (.5 는 올림. baenggipyo 가 다시 계산하지 않는다). **`days` 의 가격을 평균한 값이 아니라 크게 다를 수 있다**
+  (2026-12-11 인천→리스본 편도: 평균 718,350원, `days` 30일의 평균 748,943원. 직항은 평균 2,685,870원, `days` 15일의 평균 1,535,407원). `days` 의 평균이 필요하면 직접 계산한다.
+- 국내선 노선은 `INVALID_ARGUMENT` 다 (`국내선은 calendar 로 날짜별 최저가를 보세요`). 다구간(`--leg`)은 받지 않는다.
+
+```bash
+baenggipyo naver price-history ICN NRT --depart 2026-12-17 --return 2026-12-21
+baenggipyo naver price-history ICN NRT --depart 2026-12-17
+baenggipyo naver price-history ICN NRT --depart 2026-12-17 --return 2026-12-21 --cabin business
 ```

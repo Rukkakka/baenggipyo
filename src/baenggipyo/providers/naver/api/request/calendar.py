@@ -18,6 +18,8 @@ query minPricesByDate($departureLocationCode: String, $departureLocationType: St
     returnDate
     minPrice
     tripType
+    airlineCodes
+    stops
   }
 }
 """
@@ -27,7 +29,7 @@ class NaverMinPricesByDateRequestPayloadModel(RequestModel):
     """GraphQL `minPricesByDate` 변수.
 
     편도는 출발일 없이 약 1년치를 준다. 왕복은 `group_by_departure_date=True` 면 출발일마다 왕복 최저가를,
-    `departure_date` 를 주면 그날 출발의 오는 날 11일치를 준다 (2026-10-11 실측).
+    `departure_date` 를 주면 그날 출발의 오는 날별 행(2026-12-05 인천→나리타 17행, 김포→제주 15행)을 준다.
     """
 
     departure_location_code: Annotated[

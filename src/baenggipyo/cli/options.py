@@ -24,6 +24,8 @@ SORT_ALIASES: dict[str, str] = {
     'departure': '출발시각',
     'duration': '소요시간',
     'total': '합계',
+    'return_departure': '오는편출발시각',
+    'return_duration': '오는편소요시간',
 }
 # flight 가 기본으로 예약 링크를 붙이는 판매처 운임 수. 링크 하나가 수백~천 자라 최저가 운임에만 붙인다
 DEFAULT_OFFER_URLS: int = 1

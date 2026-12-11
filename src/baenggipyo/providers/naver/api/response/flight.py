@@ -119,6 +119,19 @@ class NaverCarrierModel(ResponseModel):
     ] = None
 
 
+class NaverHiddenStopModel(ResponseModel):
+    """한 구간 안에서 비행기를 갈아타지 않고 내렸다 뜨는 경유 하나."""
+
+    airport_code: Annotated[
+        str | None,
+        Field(description='내렸다 뜨는 공항 IATA 코드', alias='airportCode')
+    ] = None
+    duration: Annotated[
+        int | None,
+        Field(description='그 공항에 머무는 시간 (초)')
+    ] = None
+
+
 class NaverSegmentModel(ResponseModel):
     """비행 한 번."""
 
@@ -145,6 +158,10 @@ class NaverSegmentModel(ResponseModel):
     aircraft_code: Annotated[
         str | None,
         Field(description='기종. 이름(Airbus A321)과 IATA 기종 코드(738)가 섞여 오고, 모르면 빈 문자열', alias='aircraftCode')
+    ] = None
+    hidden_stops: Annotated[
+        list[NaverHiddenStopModel] | None,
+        Field(description='이 구간 안에서 내렸다 뜨는 경유 (웹은 경유 횟수에 센다). 없으면 빈 목록 (2026-12-05 인천→아디스아바바 12-17 CZ338+CZ8095: 웹 "경유 2", 구간 사이 CAN 과 구간 안 숨은 경유 하나)', alias='hiddenStops')
     ] = None
 
 

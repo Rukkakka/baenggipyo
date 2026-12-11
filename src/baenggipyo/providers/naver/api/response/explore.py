@@ -21,9 +21,20 @@ class NaverExploreLocationModel(ResponseModel):
     ] = None
 
 
+class NaverExploreOriginModel(ResponseModel):
+    airport_code: Annotated[
+        str | None,
+        Field(description='최저가 항공편이 떠나는 공항 IATA 코드', alias='airportCode')
+    ] = None
+
+
 class NaverMinPriceByDestinationModel(ResponseModel):
     """목적지 하나의 최저가. 달력처럼 최근 검색에서 모은 값이다."""
 
+    origin: Annotated[
+        NaverExploreOriginModel | None,
+        Field(description='최저가 항공편의 출발 공항. 출발지를 도시(SEL)로 물으면 그 도시의 어느 공항인지 온다 (2026-12-05 실측 ICN)')
+    ] = None
     destination: Annotated[
         NaverExploreLocationModel,
         Field(description='목적지')
@@ -47,6 +58,14 @@ class NaverMinPriceByDestinationModel(ResponseModel):
     stops: Annotated[
         int | None,
         Field(description='경유 횟수')
+    ] = None
+    airline_codes: Annotated[
+        list[str] | None,
+        Field(description='최저가 항공편의 항공사 IATA 코드', alias='airlineCodes')
+    ] = None
+    duration: Annotated[
+        int | None,
+        Field(description='최저가 항공편의 한 방향 소요시간 (초). 왕복이어도 한 방향 값이다 (2026-12-05 서울↔도쿄 왕복 9300)')
     ] = None
     trip_days: Annotated[
         int | None,

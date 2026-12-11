@@ -135,6 +135,8 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 | `Segment` | `airline_code`(편명을 알 때만), `operating_airline_code`(운항 항공사 이름을 알 때만), 공항·시각, `duration_minutes`, `aircraft` | 편명 앞 코드, 운항 항공사 이름, 여정 공항·시각과 `stopover_airports` (직항이면 여정과 똑같다) |
 | `NaverDomesticItinerary` | 위에 더해 `direction` | 왕복은 `legs[].direction`, 편도는 늘 가는 편 |
 
+`Segment.technical_stops`(갈아타지 않고 내렸다 뜨는 경유, 있을 때만 키)는 요약에서도 뺀 필드가 아니라 그대로 남는다.
+
 ### 금액·시각·코드
 
 - 금액 필드는 전부 **원(KRW) 정수**이고 이름이 `_krw` 로 끝난다. 다른 통화로 오는 소스는 요청에서 KRW 를 지정하고,
@@ -154,18 +156,19 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 
 모델은 `core/flight.py` 에 있고 필드 의미는 각 필드의 `description` 이 기준이다. 모두 `FlightModel` 을 상속해
 `not_applicable_fields()` 로 해당 없는 키를 뺀다. 소스에만 있는 필드는 소스 서브클래스에 둔다 (네이버 `NaverItinerary` 의
-`card_discount_*`·`regular_*`(할인이 없으면 키 없음, 할인가를 썼는데 정가를 모르면 `null`), `NaverOffer` 의 `payment_condition`·`ad`, 스카이스캐너 `SkyscannerItinerary` 의 `self_transfer`, `SkyscannerDestination` 의 `sky_code`).
+`card_discount_*`·`regular_*`(할인이 없으면 키 없음, 할인가를 썼는데 정가를 모르면 `null`)·`tags`(웹 배지, 있을 때만 키), `NaverOffer` 의 `payment_condition`·`ad`·`overseas_seller`(국제선 `flight` 만 키가 있고 판매처 유형을 모르면 `null`)·`korean_website`·`korean_cs`(해외업체일 때만 키, 해외업체인데 네이버가 값을 주지 않으면 `null`), 스카이스캐너 `SkyscannerItinerary` 의 `self_transfer`, `SkyscannerDestination` 의 `sky_code`).
 
 | 모델 | 쓰는 명령 | 필드 | 키를 빼는 경우 |
 | --- | --- | --- | --- |
 | `Airport` | `search airports` | `code`, `type`(`공항`·`도시`), `name`, `city`, `country`, `airports`, `domestic`, `near`, `distance_km` | 공항의 `airports`, 근처 공항이 아닌 후보의 `near`·`distance_km` (근처 공항인데 기준 장소 이름·거리를 모르면 `null`) |
 | `SearchLeg` | `search flights` 의 `search.legs[]` | `origin`, `destination`, `date` | — |
-| `Segment` | (여정 안) | `airline_code`, `airline`, `flight_number`, `operating_airline_code`, `operating_airline`, `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`, `aircraft` | 공동운항이 아니면 `operating_*` |
-| `Journey` | (항공권 안) | `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`(경유 대기 포함), `stops`, `stopover_airports`, `segments` | — |
+| `Segment` | (여정 안) | `airline_code`, `airline`, `flight_number`, `operating_airline_code`, `operating_airline`, `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`, `aircraft`, `technical_stops` | 공동운항이 아니면 `operating_*`, 갈아타지 않고 내렸다 뜨는 경유가 없으면 `technical_stops` (네이버만 채운다) |
+| `TechnicalStop` | `Segment.technical_stops[]` | `airport`, `duration_minutes` | — (모르면 `null`) |
+| `Journey` | (항공권 안) | `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`(경유 대기 포함), `stops`, `stopover_airports`, `segments` | — (네이버는 `stops`·`stopover_airports` 에 갈아타지 않고 내렸다 뜨는 경유도 넣는다. 구간의 `technical_stops` 와 같은 값이다. 스카이스캐너는 서버가 준 경유 횟수와 구간 도착 공항 그대로다) |
 | `Itinerary` | `search flights` | `source`, `id`, `url`, `trip_type`, `cabin`, `journeys`, `total_price_krw`, `price_per_adult_krw`, `seller_count`, `cheapest_seller`, `baggage_included` | — |
 | `Offer` | `flight` 의 `offers[]` | `seller`, `seller_type`, `total_price_krw`, `price_per_adult_krw`, `fare_name`, `baggage_included`, `url` | `--offer-urls` 로 링크를 뺀 운임의 `url` |
-| `CalendarDay` | `calendar` 의 `days[]`·`cheapest_days[]` | `date`, `return_date`, `min_price_per_adult_krw` | 편도의 `return_date` |
-| `Destination` | `explore` 의 `destinations[]` | `code`, `city`, `country`, `country_code`, `min_price_per_adult_krw`, `direct`, `departure_date`, `return_date` | 편도의 `return_date` |
+| `CalendarDay` | `calendar` 의 `days[]`·`cheapest_days[]` | `date`, `return_date`, `min_price_per_adult_krw`, `airline_codes`, `stops` | 편도의 `return_date`. 소스가 채울 때만 `airline_codes`·`stops` 키가 있다 (네이버. 스카이스캐너는 채우지 않아 키가 없다. 소스가 값을 비워 주면 `null`) |
+| `Destination` | `explore` 의 `destinations[]` | `code`, `city`, `country`, `country_code`, `min_price_per_adult_krw`, `direct`, `departure_date`, `return_date`, `stops`, `origin_airport`, `airline_codes`, `duration_minutes` | 편도의 `return_date`. 소스가 채울 때만 `stops`·`origin_airport`·`airline_codes`·`duration_minutes` 키가 있다 (네이버. 스카이스캐너는 채우지 않아 키가 없다) |
 
 - **대표 가격**(`total_price_krw`, `price_per_adult_krw`)은 결제수단 조건이 없는 운임의 최저가다. 특정 카드·결제수단으로만 받는 가격은 대표 가격으로
   쓰지 않고 소스 필드로 따로 준다 (2026-10-11 결정, 네이버). 예외: 스카이스캐너 `flight` 는 웹 상세 화면 맨 윗줄(원래 판매처 첫 운임)이라, 공동운항편을
@@ -181,9 +184,9 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
     으로 확인하게 한다 (2026-11-06, 이 안내가 없으면 에이전트가 "1인인지 총액인지 모른다" 며 금액을 말하지 못했다).
 - `seller_count` 는 판매처 수다. 판매처 여러 곳에서 따로 예약하는 조합은 하나로 센다. 0.3 까지 이름이 `offer_count` 라 `offers` 줄 수·운임 수와
   섞어 읽혔다 (네이버 국제선 상세는 판매처 21곳에 운임 114개). 운임 수가 다르면 `notes` 에 둘을 함께 쓴다.
-- 달력 결과는 `days`(날짜 순) 위에 `cheapest_days`(싼 순 3일, 같은 값이면 이른 날 먼저. `core.flight.cheapest_days`)를 준다. 에이전트가 수십 개 값에서
-  최저가를 직접 고르다 틀리기 쉽다. 날마다 직항인지는 두 소스 모두 주지 않아 `CalendarDay` 에 `direct` 를 두지 않고, 네이버는 `--direct` 로 찾았는지를
-  결과 맨 위 `direct` 로 한 번 낸다.
+- 달력 결과는 `days`(네이버 `--depart` 는 오는 날 순, `--anytime` 은 싼 순, 그 밖에는 날짜 순) 위에 `cheapest_days`(싼 순 3일, 같은 값이면 이른 날 먼저. `core.flight.cheapest_days`)를 준다. 에이전트가 수십 개 값에서
+  최저가를 직접 고르다 틀리기 쉽다. `CalendarDay` 에 날마다의 `direct` 는 두지 않고, 네이버는 `--direct` 로 찾았는지를
+  결과 맨 위 `direct` 로 한 번 낸다. 네이버는 날마다 `stops`·`airline_codes` 를 주고 스카이스캐너는 주지 않는다.
 - 명령 결과를 감싸는 모델(`NaverFlightSearchResult` 등)은 각 service 모듈에 있고, `notes` 는 `Field(exclude=True)` 로 두어 `emit(..., notes=...)` 로 낸다.
   두 소스가 똑같은 모양으로 내는 `search airports` 결과(`AirportSearchResult`)와 `search flights` 의 `search`(`SearchSummary`)는 `core/flight.py` 에 하나만
   두고, 소스에만 있는 필드는 서브클래스로 붙인다 (스카이스캐너 `search.total_count`).

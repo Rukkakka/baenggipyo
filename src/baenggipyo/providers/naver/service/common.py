@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+from collections.abc import Callable
 from urllib.parse import urlencode
 
 from pydantic import (
@@ -49,6 +50,7 @@ from typing import (
 
 
 T = TypeVar('T')
+DataT = TypeVar('DataT')
 ItineraryT = TypeVar('ItineraryT', bound='NaverItinerary')
 
 logger = logging.getLogger(__name__)
@@ -178,14 +180,32 @@ def hour_slots(hours: tuple[int, int] | None) -> list[str]:
     return [f'{start:02d}:00-{end:02d}:00' for start, end in zip(bounds, bounds[1:])]
 
 
-def unwrap_graphql(response: NaverGraphQLResponseModel, value: T | None, what: str) -> T:
+def only_optional_errors(response: NaverGraphQLResponseModel, optional_fields: frozenset[str]) -> bool:
+    """GraphQL 에러가 있고 모두 `optional_fields` 칸(경로에 그 이름이 있는 칸)에서만 났는지. `path` 가 없는 에러는 어느 칸인지 몰라 아니라고 본다."""
+    return bool(response.errors) and all(
+        error.path and any(part in optional_fields for part in error.path) for error in response.errors
+    )
+
+
+def unwrap_graphql(
+    response: NaverGraphQLResponseModel,
+    value: T | None,
+    what: str,
+    optional_fields: frozenset[str] = frozenset(),
+) -> T:
     """GraphQL 응답에서 결과(`value`, 응답의 `data` 에서 꺼낸 값)를 꺼낸다.
 
     잘못된 변수(`BAD_USER_INPUT`)는 입력을 CLI 에서 미리 검사하므로 사이트 API 가 바뀐 경우다.
 
+    GraphQL 부분 에러는 그 칸만 null 이고 나머지 `data` 는 온다. 본 결과에 덧붙여 받는 칸(`optional_fields`: 달력의 항공사 코드·경유 횟수 등)에서만
+    에러가 났으면 던지지 않는다. 그 칸은 null(모름)로 나가고 덧붙인 칸 하나 때문에 명령 전체를 잃지 않는다. 서버가 이 칸들에 에러를 낸 적은
+    없고(2026-12-05), 응답에 에러를 넣어 태워 본 갈래다.
+
     Raises:
-        BaenggipyoError: GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
+        BaenggipyoError: `optional_fields` 밖의 GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
     """
+    if value is not None and optional_fields and only_optional_errors(response, optional_fields):
+        return value
     if response.errors or value is None:
         message = next((error.message for error in response.errors if error.message), None)
         codes = sorted({str((error.extensions or {}).get('code')) for error in response.errors if error.extensions})
@@ -197,24 +217,48 @@ def unwrap_graphql(response: NaverGraphQLResponseModel, value: T | None, what: s
     return value
 
 
+def unwrap_graphql_list(
+    response: NaverGraphQLResponseModel,
+    data: DataT | None,
+    pick: Callable[[DataT], T | None],
+    what: str,
+    optional_fields: frozenset[str],
+) -> T | None:
+    """덧붙인 칸을 받는 목록 응답(`data`)에서 목록을 `pick` 으로 꺼낸다 (달력·어디든지). 에러가 없으면 목록만 null 이어도 그대로 `None`(빈 결과)이다.
+
+    에러가 있거나 `data` 가 없을 때만 `unwrap_graphql` 로 가린다: 덧붙인 칸의 에러는 목록이 왔을 때만 넘기고, 목록째 null 이면
+    (null 이 될 수 없는 칸의 에러가 위로 올라온 것) 던진다.
+
+    Raises:
+        BaenggipyoError: `unwrap_graphql` 과 같다 (`UPSTREAM_ERROR`).
+    """
+    value = pick(data) if data is not None else None
+    if not response.errors and data is not None:
+        return value
+    return unwrap_graphql(response, value, what, optional_fields)
+
+
 REFUND_MARK_MISSING_NOTE = '결제당일 무료취소 표시를 받지 못해 same_day_free_cancel 없이 냈습니다'
 
 
-def unwrap_ota_list(response: NaverGraphQLResponseModel, value: T | None, what: str) -> tuple[T, bool]:
-    """판매처 목록 응답에서 결과를 꺼낸다. 결제당일 무료취소 표시(`refundPolicy`) 칸의 에러만 있으면 던지지 않는다.
+# 판매처 목록에 덧붙여 받는 칸. 이 칸에서만 GraphQL 에러가 나면 판매처 목록은 그대로 낸다 (`unwrap_ota_list`)
+OTA_OPTIONAL_FIELDS: frozenset[str] = frozenset({'refundPolicy', 'isCsCenter', 'isCsCenterEmail', 'isKoreanWebsite'})
 
-    GraphQL 부분 에러는 그 칸만 null 이고 나머지 `data` 는 온다. 표시 칸 하나 때문에 판매처 목록 전체를 잃지 않게 한다.
-    에러에 `path` 가 없으면 어느 칸인지 몰라 `unwrap_graphql` 처럼 던진다.
+
+def unwrap_ota_list(response: NaverGraphQLResponseModel, value: T | None, what: str) -> tuple[T, bool]:
+    """판매처 목록 응답에서 결과를 꺼낸다. 덧붙여 받는 칸(`OTA_OPTIONAL_FIELDS`: 결제당일 무료취소 표시, 해외업체의 한국어 사이트·고객센터)의 에러만 있으면 던지지 않는다.
+
+    GraphQL 부분 에러는 그 칸만 null 이고 나머지 `data` 는 온다. 덧붙인 칸 하나 때문에 판매처 목록 전체를 잃지 않게 한다.
+    에러에 `path` 가 없으면 어느 칸인지 몰라 `unwrap_graphql` 처럼 던진다. 한국어 사이트·고객센터 칸이 비면 그 값은 null(모름)로 나가 따로 알리지 않는다.
 
     Returns:
-        tuple[T, bool]: 결과와 결제당일 무료취소 표시를 못 받았는지.
+        tuple[T, bool]: 결과와 결제당일 무료취소 표시(`refundPolicy`)를 못 받았는지.
 
     Raises:
-        BaenggipyoError: `refundPolicy` 밖의 GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
+        BaenggipyoError: 덧붙여 받는 칸 밖의 GraphQL 에러가 있거나 결과가 없을 때 (`UPSTREAM_ERROR`).
     """
-    if value is not None and response.errors and all(error.path and 'refundPolicy' in error.path for error in response.errors):
-        return value, True
-    return unwrap_graphql(response, value, what), False
+    refund_missing = any(error.path and 'refundPolicy' in error.path for error in response.errors)
+    return unwrap_graphql(response, value, what, OTA_OPTIONAL_FIELDS), refund_missing
 
 
 def no_sellers_error(fare_count: int, what: str) -> BaenggipyoError:
@@ -230,17 +274,21 @@ def no_sellers_error(fare_count: int, what: str) -> BaenggipyoError:
     )
 
 
-NaverFlightSort = Literal['가격', '출발시각', '소요시간', '합계']
+NaverFlightSort = Literal['가격', '출발시각', '소요시간', '합계', '오는편출발시각', '오는편소요시간']
 
 # 서버 정렬 키. 모두 서버가 적용한다 (2026-10-11 실측 ICN→NRT: departureTime 은 출발 시각순, departureDurationSecond 는 소요
 # 시간순이고 같으면 가격순). 그래서 받은 순서를 그대로 쓴다. 가격순(adultMinFare)도 검색에 hasCardBenefit false 를 보내면 서버가
 # 모든 결제수단 운임의 할인 반영 성인 1인 운임 순으로 세워 웹과 같다 (2026-11-27 ICN↔NRT 40건). '합계' 는 서버 가격순으로
-# 받아(PRICE_SORT_FETCH_FACTOR 배) 소아·유아까지 모든 승객 합계로 국제선 search_flights 가 다시 세운다
+# 받아(PRICE_SORT_FETCH_FACTOR 배) 소아·유아까지 모든 승객 합계로 국제선 search_flights 가 다시 세운다. 오는 편 정렬(returnTime·
+# returnDurationSecond)도 서버가 적용한다 (2026-12-05 인천↔나리타: returnTime -1 은 오는 편 출발 20:25·20:00·13:00 늦은 순, 1 은 07:10 … 이른 순,
+# returnDurationSecond 1 은 12건 모두 오는 편 9000초(그 검색의 최단), adultMinFare -1 은 6,277,200·3,564,500 … 높은 순). 방향은 1 오름·-1 내림이다
 SORT_BY_LABEL: dict[NaverFlightSort, dict[str, int]] = {
     '가격': {'adultMinFare': 1},
     '출발시각': {'departureTime': 1},
     '소요시간': {'departureDurationSecond': 1},
     '합계': {'adultMinFare': 1},
+    '오는편출발시각': {'returnTime': 1},
+    '오는편소요시간': {'returnDurationSecond': 1},
 }
 FLIGHT_SORTS: tuple[NaverFlightSort, ...] = tuple(SORT_BY_LABEL)
 
@@ -265,13 +313,15 @@ GENERAL_FARE_TYPE: str = 'A01'
 CARD_FARE_PREFIX: str = 'A01/'
 
 AIRLINE_OTA_TYPES: frozenset[str] = frozenset({'KR_AIRLINE', 'GLOBAL_AIRLINE'})
+# 웹 판매사 목록이 "해외업체" 안내를 붙이는 판매처 유형 (상세 번들, 2026-12-05)
+OVERSEAS_OTA_TYPES: frozenset[str] = frozenset({'GLOBAL_OTA', 'GLOBAL_AIRLINE'})
 
 PARTNER_NAMES_FILE: str = 'naver/booking_partners.json'
 PARTNER_NAMES_TTL_SECONDS: float = 86400.0
 
 
 class NaverFlightConditions(FlightConditions):
-    """네이버 검색 조건. 직항·항공사는 서버 필터로 보낸다."""
+    """네이버 검색 조건. 직항·경유 횟수·항공사·소요시간·가격대·같은 항공사는 서버 필터로 보낸다."""
 
     card_benefit: Annotated[
         bool,
@@ -280,6 +330,26 @@ class NaverFlightConditions(FlightConditions):
     all_cabins: Annotated[
         bool,
         Field(description='국내선에서 좌석 등급을 거르지 않는지 (웹 기본 전체). true 면 cabin 은 쓰지 않는다. 국제선은 늘 false')
+    ] = False
+    stop_counts: Annotated[
+        list[int],
+        Field(description='서버가 거르는 경유 횟수 (0·1·2, 2 는 2회 이상, 숨은 경유도 센다). 비면 거르지 않는다. 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = []
+    max_duration_minutes: Annotated[
+        int | None,
+        Field(description='구간마다 소요시간 상한 (분, 경유 대기 포함). 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = None
+    min_price_krw: Annotated[
+        int | None,
+        Field(description='성인 1인 가격 하한 (원). 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = None
+    max_price_krw: Annotated[
+        int | None,
+        Field(description='성인 1인 가격 상한 (원). 국제선만, 항공권 ID 에는 담지 않는다')
+    ] = None
+    same_airline: Annotated[
+        bool,
+        Field(description='모든 구간의 항공사가 같은 항공권만 (웹 "동일한 항공사 조합만 보기"). 국제선만, 항공권 ID 에는 담지 않는다')
     ] = False
 
 
@@ -311,9 +381,15 @@ class NaverItinerary(Itinerary):
         int | None,
         Field(description='이벤트 할인 전 모든 승객 합계. 할인이 없으면 키가 없고, 승객 유형 운임이 빠져 합계를 모르면 null')
     ] = None
+    tags: Annotated[
+        list[str] | None,
+        Field(description='네이버 웹이 이 항공권에 붙이는 배지 (예약 많은, 많이 찾는, 최저가, 직항 최저가, 최단 비행시간). 배지가 있을 때만 키가 있다')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
         fields = super().not_applicable_fields()
+        if not self.tags:
+            fields = fields | {'tags'}
         if self.card_discount_price_per_adult_krw is None:
             fields = fields | {'card_discount_price_per_adult_krw', 'card_discount_name', 'card_discount_category'}
         if 'regular_price_per_adult_krw' not in self.model_fields_set:
@@ -418,9 +494,24 @@ class NaverOffer(Offer):
         int | None,
         Field(description='이벤트 할인 전 모든 승객 합계. 할인이 없으면 키가 없고, 승객 유형 운임이 빠져 합계를 모르면 null')
     ] = None
+    overseas_seller: Annotated[
+        bool | None,
+        Field(description='네이버 웹이 "해외업체"로 표시하는 판매처면 true, 아니면 false (판매처 유형을 모르면 null). 국제선에만 키가 있다')
+    ] = None
+    korean_website: Annotated[
+        bool | None,
+        Field(description='해외업체가 한국어 사이트를 운영하는지 (모르면 null). 해외업체일 때만 키가 있다')
+    ] = None
+    korean_cs: Annotated[
+        bool | None,
+        Field(description='해외업체가 한국어 고객센터(전화나 이메일)를 운영하는지 (모르면 null). 해외업체일 때만 키가 있다')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
         fields = super().not_applicable_fields()
+        for name in ('overseas_seller', 'korean_website', 'korean_cs'):
+            if name not in self.model_fields_set:
+                fields = fields | {name}
         if self.payment_condition is None:
             fields = fields | {'payment_condition'}
         if not self.ad:

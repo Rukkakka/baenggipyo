@@ -20,6 +20,7 @@ from baenggipyo.core.flight import (
     SearchLeg,
     SearchSummary,
     Segment,
+    TechnicalStop,
     compact_datetime,
     seconds_to_minutes,
 )
@@ -39,6 +40,7 @@ from baenggipyo.providers.naver.api.request.flight import (
     NaverPriceTransparencyRequestPayloadModel,
     NaverSearchItineraryModel,
 )
+from baenggipyo.providers.naver.api.response.common import NaverOtaModel
 from baenggipyo.providers.naver.api.response.flight import (
     NaverFareMappingModel,
     NaverFareModel,
@@ -59,6 +61,7 @@ from baenggipyo.providers.naver.service.common import (
     GENERAL_FARE_TYPE,
     MAX_LIMIT,
     MAX_OFFER_LIMIT,
+    OVERSEAS_OTA_TYPES,
     PRICE_SORT_FETCH_FACTOR,
     REFUND_MARK_MISSING_NOTE,
     SEAT_CLASS_BY_CABIN,
@@ -133,8 +136,19 @@ CARD_ONLY_MISSING_HINT: str = (
 
 NO_RESULT_NOTE: str = (
     '조건에 맞는 항공권이 없습니다 (매진인지, 운항하지 않는지, 판매처가 결과를 주지 않았는지는 알 수 없습니다). '
-    '잠시 뒤 같은 조건으로 다시 찾거나, 직항·항공사·시각대·좌석 등급 조건이나 날짜를 바꿔 찾아 보세요'
+    '잠시 뒤 같은 조건으로 다시 찾거나, 직항·경유 횟수·항공사·시각대·소요시간·가격대·좌석 등급 조건이나 날짜를 바꿔 찾아 보세요'
 )
+
+
+# 웹 결과 카드 배지(fareMappings[].curation 코드 → 라벨). 그리는 순서 (상세 번들 intl 목록): 예약 많은, 많이 찾는, 최저가, 직항 최저가, 최단 비행시간
+BADGE_ORDER: tuple[str, ...] = ('TOP_BOOKING', 'TOP_CLICK', 'MIN_PRICE', 'NONSTOP_MIN_PRICE', 'MIN_DURATION')
+BADGE_LABELS: dict[str, str] = {
+    'TOP_BOOKING': '예약 많은',
+    'TOP_CLICK': '많이 찾는',
+    'MIN_PRICE': '최저가',
+    'NONSTOP_MIN_PRICE': '직항 최저가',
+    'MIN_DURATION': '최단 비행시간',
+}
 
 
 class NaverItineraryDetail(NaverItinerary):
@@ -226,6 +240,18 @@ def _baggage(fare: NaverFareModel | None) -> bool | None:
     return BAGGAGE_BY_FEE_TYPE.get(fare.baggage_fee_type or '') if fare is not None else None
 
 
+def _tags(curation: list[str]) -> list[str]:
+    """웹 결과 카드가 그리는 배지 라벨 (웹 번들의 그리는 순서). 웹은 직항 최저가를 최저가가 없을 때만 그리고, 모르는 코드는 그리지 않는다.
+
+    2026-12-05 실측: 검색 60건 중 첫 묶음만 curation 이 TOP_CLICK·MIN_PRICE·MIN_DURATION·NONSTOP_MIN_PRICE 였고 나머지는 빈 목록이었다.
+    """
+    codes = set(curation)
+    return [
+        BADGE_LABELS[code] for code in BADGE_ORDER
+        if code in codes and not (code == 'NONSTOP_MIN_PRICE' and 'MIN_PRICE' in codes)
+    ]
+
+
 def _journey(itinerary: NaverItineraryModel, airlines: dict[str, str]) -> Journey:
     # 국제선은 항공사·공항 코드를 빈 값 없이 준다 (2026-10-23 ICN→NRT 285여정 523구간 모두). 공동운항이 아니면 빈 문자열로 오는 국내선 opCode 와
     # 달라 null 로 바꾸지 않는다. 발권 전용 항공사(H1)는 운항 항공사도 자기 자신으로 와서 키가 빠지지만, 목록으로 null 을 만들지 않는다
@@ -244,17 +270,28 @@ def _journey(itinerary: NaverItineraryModel, airlines: dict[str, str]) -> Journe
             duration_minutes=seconds_to_minutes(segment.flight_duration),
             # 기종을 모르면 빈 문자열로 준다 (2026-10-15 ICN→KIX 10편 중 5편). 모름은 null 로 낸다
             aircraft=segment.aircraft_code or None,
+            # 한 구간 안에서 내렸다 뜨는 경유. 웹은 경유 횟수에 센다 (2026-12-05 인천→아디스아바바 CZ338+CZ8095 웹 '경유 2', 숨은 경유 없이 세면 1)
+            technical_stops=[
+                TechnicalStop(airport=stop.airport_code or None, duration_minutes=seconds_to_minutes(stop.duration))
+                for stop in segment.hidden_stops or []
+            ] or None,
         )
         for segment in itinerary.segments
     ]
+    # 지나는 순서대로: 구간 안의 숨은 경유, 그다음 (마지막 구간이 아니면) 그 구간의 도착 공항
+    stopover_airports: list[str | None] = []
+    for index, segment in enumerate(segments):
+        stopover_airports.extend(stop.airport for stop in segment.technical_stops or [])
+        if index < len(segments) - 1:
+            stopover_airports.append(segment.arrival_airport)
     return Journey(
         departure_airport=segments[0].departure_airport,
         arrival_airport=segments[-1].arrival_airport,
         departure_at=segments[0].departure_at,
         arrival_at=segments[-1].arrival_at,
         duration_minutes=seconds_to_minutes(itinerary.duration),
-        stops=len(segments) - 1,
-        stopover_airports=[segment.arrival_airport for segment in segments[:-1]],
+        stops=len(stopover_airports),
+        stopover_airports=stopover_airports,
         segments=segments,
     )
 
@@ -380,6 +417,7 @@ def _search_payload(
     initial: bool,
     version: int | None = None,
     selected: list[str] | None = None,
+    descending: bool = False,
 ) -> NaverFlightInternationalSearchFlightsRequestPayloadModel:
     # 웹의 카드혜택 끔/켬. 웹은 검색 요청에 hasCardBenefit 를 늘 넣어 보내고 기본은 true 다 (_app 번들 hasCardBenefitFilter 기본 true,
     # 662 청크 hasCardBenefit:D). 2026-11-27 ICN↔NRT 40건: 켜면 카드 운임이 40건 모두 오고 순서가 카드 할인가 기준, 끄면 0건이고
@@ -390,8 +428,24 @@ def _search_payload(
     leg_hours = conditions.leg_hours(len(legs))
     if any(leg_hours):
         flight_filter['departureTime'] = [hour_slots(hours) for hours in leg_hours]
+    # 서버 필터 (2026-12-05 실측): viaCount 는 숨은 경유도 센다(2 는 2회 이상), flightDurationSeconds 는 구간마다 상한 초, minFare 는 성인 1인 모든 결제수단
+    # 운임 기준 {min, max}(한쪽만 줘도 됨), isSameAirlines 는 모든 구간 항공사가 같은 항공권만. 준 조건만 보낸다
+    if conditions.stop_counts:
+        flight_filter['viaCount'] = conditions.stop_counts
+    if conditions.max_duration_minutes is not None:
+        flight_filter['flightDurationSeconds'] = [conditions.max_duration_minutes * 60] * len(legs)
+    if conditions.min_price_krw is not None or conditions.max_price_krw is not None:
+        fare_range: dict[str, int] = {}
+        if conditions.min_price_krw is not None:
+            fare_range['min'] = conditions.min_price_krw
+        if conditions.max_price_krw is not None:
+            fare_range['max'] = conditions.max_price_krw
+        flight_filter['minFare'] = fare_range
+    if conditions.same_airline:
+        flight_filter['isSameAirlines'] = True
     if selected:
         flight_filter['selectedItineraries'] = selected
+    direction = -1 if descending else 1
     return NaverFlightInternationalSearchFlightsRequestPayloadModel(
         trip_type=TRIP_CODE_BY_TYPE[trip_type_of(legs)],
         seat_class=SEAT_CLASS_BY_CABIN[conditions.cabin],
@@ -411,7 +465,7 @@ def _search_payload(
             )
             for leg in legs
         ],
-        flight_filter=NaverFlightFilterModel(filter=flight_filter, limit=limit, sort=SORT_BY_LABEL[sort]),
+        flight_filter=NaverFlightFilterModel(filter=flight_filter, limit=limit, sort={key: value * direction for key, value in SORT_BY_LABEL[sort].items()}),
     )
 
 
@@ -442,20 +496,27 @@ def search_flights(
     conditions: NaverFlightConditions | None = None,
     sort: NaverFlightSort = '가격',
     limit: int = DEFAULT_LIMIT,
+    descending: bool = False,
 ) -> NaverFlightSearchResult[NaverItinerary]:
     """편도·왕복·다구간 항공권을 찾는다 (판매처 이름 1회 + 검색 SSE 1회, 10~20초).
 
-    서버가 건 조건(직항·좌석·항공사)은 다시 거르지 않는다. 대표 가격은 모든 결제수단 운임(A01) 최저가다. 가격순은 서버가 세운
+    서버가 건 조건(직항·경유 횟수·좌석·항공사·소요시간·가격대)은 다시 거르지 않는다. `descending` 이면 서버 정렬을 내림차순으로 세운다 (합계 순은 안 된다). 대표 가격은 모든 결제수단 운임(A01) 최저가다. 가격순은 서버가 세운
     순서 그대로다 (`conditions.card_benefit` 이 꺼져 있으면 웹 카드혜택 끔과 같고 웹 기본은 켬이다). 합계 순만 `limit` 의 `PRICE_SORT_FETCH_FACTOR` 배를
     받아 모든 승객 합계로 다시 세운 뒤 자른다.
     """
+    if sort == '합계' and descending:
+        raise BaenggipyoError(
+            code='INVALID_ARGUMENT',
+            message='합계 순은 내림차순으로 세울 수 없습니다',
+            hint='--desc 를 빼거나 --sort 가격 --desc 를 쓰세요',
+        )
     conditions = conditions or NaverFlightConditions()
     # 성인만이고 카드혜택 끔이면 서버 가격순(할인 반영 성인 1인)이 합계 순서와 같아 더 받지 않는다 (2026-11-27 실측, 개발 가이드 정렬 항목)
     total_resort = sort == '합계' and bool(conditions.children or conditions.infants or conditions.card_benefit)
     fetch_limit = limit * PRICE_SORT_FETCH_FACTOR if total_resort else limit
     # 공항·도시 코드는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다 (flight 는 ID 에서 만들어 입력 오류가 맞으니 감싸지 않는다)
     with built_from_response('네이버 항공권 검색'):
-        payload = _search_payload(legs, conditions, sort=sort, limit=fetch_limit, initial=True)
+        payload = _search_payload(legs, conditions, sort=sort, limit=fetch_limit, initial=True, descending=descending)
     partners = partner_names(client)
     event = client.run_request_flight_international_search_flights(payload)
     status = event.status or NaverSearchStatusModel()
@@ -472,6 +533,7 @@ def search_flights(
             **price_fields,
             'seller_count': len({fare.partner_code for fare in mapping.fares}),
             'cheapest_seller': _cheapest_seller(general, mapping.fares, partners, conditions),
+            'tags': _tags(mapping.curation) or None,
         }))
     missing = len(event.fare_mappings) - len(results)
     if missing:
@@ -487,7 +549,21 @@ def search_flights(
     results = results[:limit]
     no_general = [itinerary for itinerary in results if itinerary.price_per_adult_krw is None]
     card_only = sum(1 for itinerary in no_general if itinerary.card_discount_price_per_adult_krw is not None)
-    if card_only:
+    # 가격 상한(minFare.max)을 걸면 서버가 항공권을 고를 뿐 아니라 항공권 안에서 상한을 넘는 판매처 운임도 뺀다 (2026-12-05 인천↔나리타
+    # --max-price 480000: 판매처 23곳이던 항공권이 1곳으로 왔고, --card 를 함께 주면 모든 결제수단 운임 499,200원이 빠져 카드 할인 운임
+    # 475,000원만 남았다). 하한은 항공권만 고른다 (--min-price 476000: 판매처 수 그대로). 그래서 상한을 걸었을 때는 판매처 수와 '카드로만 살 수 있다' 를 다르게 알린다
+    capped = conditions.max_price_krw is not None
+    if capped and results:
+        notes.append(
+            '가격 상한(--max-price)을 걸면 네이버가 상한을 넘는 판매처 운임을 빼고 줍니다. seller_count 는 상한 안의 판매처 수입니다. '
+            '모든 판매처는 flight 로 확인하세요'
+        )
+    if card_only and capped:
+        notes.append(
+            f'대표 가격이 null 인 항공권 {card_only}개는 가격 상한 안에 card_discount_* 의 카드 할인 운임만 있습니다. '
+            '모든 결제수단 운임은 상한을 넘어 빠졌을 수 있으니 flight 에 --card 를 줘서 확인하세요 (주지 않으면 카드 운임을 받지 않습니다)'
+        )
+    elif card_only:
         notes.append(
             f'모든 결제수단으로 살 수 있는 운임이 없는 항공권 {card_only}개는 대표 가격이 null 입니다. '
             'card_discount_* 의 결제수단으로만 살 수 있습니다. flight 로 볼 때도 --card 를 주세요 (주지 않으면 카드 운임을 받지 않아 찾지 못합니다)'
@@ -693,6 +769,23 @@ def _shown_offers(offers: list[NaverOffer], offer_limit: int, url_limit: int | N
     return [(index, offer if i in keep else offer.model_copy(update={'url_omitted': True})) for i, (index, offer) in enumerate(zip(indices, picked))]
 
 
+def _overseas_fields(ota: NaverOtaModel) -> dict[str, bool | None]:
+    """웹 판매사 목록의 "해외업체" 안내와 한국어 사이트·고객센터. 해외업체(`GLOBAL_OTA`·`GLOBAL_AIRLINE`)에만 웹이 한국어 안내를 그리므로 그때만 낸다.
+
+    판매처 유형을 모르면 `overseas_seller` 가 null 이고 나머지 키는 없다. 고객센터는 전화·이메일 중 하나라도 참이면 true, 둘 다 null 이면 모름.
+    """
+    if not ota.ota_type:
+        return {'overseas_seller': None}
+    if ota.ota_type not in OVERSEAS_OTA_TYPES:
+        return {'overseas_seller': False}
+    cs_unknown = ota.is_cs_center is None and ota.is_cs_center_email is None
+    return {
+        'overseas_seller': True,
+        'korean_website': ota.is_korean_website,
+        'korean_cs': None if cs_unknown else bool(ota.is_cs_center or ota.is_cs_center_email),
+    }
+
+
 def _offers(
     client: NaverClient,
     mapping: NaverFareMappingModel,
@@ -781,6 +874,7 @@ def _offers(
         keyed.append((NaverOffer(
             seller=ota.exp_name,
             seller_type=seller_type_of(ota.ota_type),
+            **_overseas_fields(ota),
             total_price_krw=ota.fare,
             price_per_adult_krw=_adult_fare(fare),
             **_regular_fields(fare, conditions),

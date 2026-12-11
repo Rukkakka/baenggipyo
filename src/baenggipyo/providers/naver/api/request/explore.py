@@ -14,6 +14,9 @@ COUNTRY_CODE_PATTERN: str = r'^[A-Z]{2}$'
 MIN_PRICES_BY_DESTINATION_QUERY: str = """
 query minPricesByDestination($departureLocationCode: String, $departureMonths: [String!], $isDomestic: Boolean, $isNonstop: Boolean, $size: Int, $tripDays: [Int!], $tripType: String, $countryCodes: [String!], $duration: [Int!], $price: [Int!], $isMappable: Boolean) {
   minPricesByDestination(departureLocationCode: $departureLocationCode, departureMonths: $departureMonths, isDomestic: $isDomestic, isNonstop: $isNonstop, size: $size, tripDays: $tripDays, tripType: $tripType, countryCodes: $countryCodes, duration: $duration, price: $price, isMappable: $isMappable) {
+    origin {
+      airportCode
+    }
     destination {
       airportCode
       cityName
@@ -24,6 +27,8 @@ query minPricesByDestination($departureLocationCode: String, $departureMonths: [
     countryCode
     minPrice
     stops
+    airlineCodes
+    duration
     tripDays
     tripType
   }
