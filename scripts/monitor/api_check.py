@@ -90,6 +90,8 @@ GROUPS: dict[str, tuple[Step, ...]] = {
              ('ICN', 'NRT', '--depart', '{depart}', '--stops', '1', '--limit', '5', '--brief'), stops=1),
         # 네이버 어디든지는 국제선 목적지만 준다
         Step('어디든지 인천 출발', ('naver', 'explore'), ('ICN', '--limit', '5')),
+        # 가격 변동은 국제선 편도·왕복만 준다. 인기 노선이라 지난 60일 기록이 늘 있다
+        Step('국제선 가격 변동 인천→도쿄', ('naver', 'price-history'), ('ICN', 'NRT', '--depart', '{depart}')),
     ),
     'skyscanner-international': (
         Step('공항 찾기', ('skyscanner', 'search', 'airports'), ('인천',)),
