@@ -147,7 +147,19 @@ class SkyscannerItinerary(Itinerary):
 
 
 class SkyscannerOffer(Offer):
-    """판매처 하나의 운임. 스카이스캐너는 운임 이름을 주지 않아 판매처 여러 곳에서 따로 예약하는 조합의 줄에만 `fare_name` 이 있다."""
+    """판매처 하나의 운임. 스카이스캐너는 운임 이름을 주지 않아 판매처 여러 곳에서 따로 예약하는 조합의 줄에만 `fare_name` 이 있다.
+
+    판매처 평점·후기 수는 스카이스캐너가 주는 값이다 (웹 상세 패널도 보여 준다).
+    """
+
+    seller_rating: Annotated[
+        float | None,
+        Field(description='스카이스캐너가 주는 판매처 평점 (0~5). 모르면 null')
+    ] = None
+    seller_review_count: Annotated[
+        int | None,
+        Field(description='평점의 후기 수. 모르면 null')
+    ] = None
 
     def not_applicable_fields(self) -> frozenset[str]:
         # 조합이 아닌 운임에는 운임 이름이 없다 (모름이 아니라 해당 없음)
@@ -723,6 +735,8 @@ def _sonar_offers(
     """
     def offer(item: SkyscannerSonarPricingItemModel, total: int, fare_name: str | None = None) -> SkyscannerOffer:
         agent = item.agent
+        # 후기가 없으면(count 0) 평점 0.0 은 뜻이 없어 null 로 낸다 (0점으로 읽히지 않게)
+        rating = agent.rating if agent else None
         return SkyscannerOffer(
             seller=agent.name if agent else None,
             seller_type=('항공사' if agent.carrier else '여행사') if agent and agent.carrier is not None else None,
@@ -730,6 +744,8 @@ def _sonar_offers(
             price_per_adult_krw=_per_adult(total, conditions),
             fare_name=fare_name,
             url=_deeplink(item.uri),
+            seller_rating=rating.value if rating is not None and rating.count != 0 else None,
+            seller_review_count=rating.count if rating is not None else None,
         )
 
     groups: list[tuple[bool, int, list[SkyscannerOffer], tuple[str, ...] | None]] = []
