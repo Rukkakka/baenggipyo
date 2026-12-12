@@ -98,6 +98,8 @@ GROUPS: dict[str, tuple[Step, ...]] = {
         Step('국제선 달력 인천→후쿠오카', ('skyscanner', 'calendar'), ('ICN', 'FUK', '--month', '{month}')),
         # 스카이스캐너 어디든지는 국내·국제 도시가 함께 나온다
         Step('어디든지 인천 출발', ('skyscanner', 'explore'), ('ICN', '--limit', '5')),
+        # 스카이스캐너가 고른 도시의 지표 가격과 평소 가격. 출발지와 달만 받아 국내선·국제선으로 나뉘지 않는다
+        Step('평소보다 싼 도시 인천 출발', ('skyscanner', 'deals'), ('ICN', '--month', '{month}')),
         Step('국제선 검색 인천→후쿠오카', ('skyscanner', 'search', 'flights'), ('ICN', 'FUK', *SEARCH)),
         Step('국제선 상세', ('skyscanner', 'flight'), FLIGHT),
     ),
