@@ -13,6 +13,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
 )
 
 from baenggipyo.core.errors import (
@@ -41,6 +45,7 @@ from baenggipyo.providers.skyscanner.api.request.common import (
 from baenggipyo.providers.skyscanner.api.request.common import (
     SkyscannerDateModel,
     SkyscannerPlaceModel,
+    SkyscannerRadarOptionsModel,
     SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel,
     SkyscannerSearchLegModel,
 )
@@ -71,8 +76,8 @@ from baenggipyo.providers.skyscanner.service.common import (
     SITE_URL,
     SkyscannerLeg,
     SkyscannerPlace,
-    child_ages,
     leg_trip_type,
+    passenger_ages,
     poll_wait_seconds,
     results_url,
     run_search,
@@ -121,13 +126,49 @@ SKYSCANNER_JOURNEY_SEPARATOR: str = '|'
 JOURNEY_SEPARATOR: str = '_'
 FLIGHT_ID_PATTERN: re.Pattern[str] = re.compile(
     r'^(?P<cabin>[YWCF])-(?P<adults>\d)(?P<children>\d)(?P<infants>\d)-'
+    r'(?:a(?P<ages>\d{1,2}(?:\.\d{1,2})*)-)?(?:n(?P<nearby>[01]{2})-)?'
     rf'(?P<legs>{LEG_ID_PATTERN}(?:_{LEG_ID_PATTERN})*)~(?P<itinerary_id>[0-9A-Za-z,|_-]+)$'
 )
 LEG_ID_PARTS: re.Pattern[str] = re.compile(r'(\d+)\.([A-Z0-9]{3,5})\.(\d+)\.([A-Z0-9]{3,5})\.(\d{4})(\d{2})(\d{2})')
 
 
 class SkyscannerFlightConditions(FlightConditions):
-    """스카이스캐너 검색 조건. 직항·항공사·출발 시각대는 스카이스캐너가 받지 않아 받은 뒤 거른다."""
+    """스카이스캐너 검색 조건. 직항·항공사·출발 시각대는 스카이스캐너가 받지 않아 받은 뒤 거른다.
+
+    스카이스캐너는 아이를 나이(0~17)로 받는다. `child_ages` 를 주면 그 나이 그대로 보내고(`children`·`infants` 는 그 나이로 센 수와 같아야 한다),
+    주지 않으면 소아는 8세·유아는 1세로 보낸다. 주변 공항(`nearby_origin`·`nearby_destination`)은 웹 검색 폼의 "주변 공항 추가" 체크박스다.
+    """
+
+    child_ages: Annotated[
+        list[int] | None,
+        Field(description='아이마다의 나이 (0~17). 주면 그대로 보낸다. None 이면 소아는 8세·유아는 1세로 보낸다')
+    ] = None
+    nearby_origin: Annotated[
+        bool,
+        Field(description='출발지 주변 공항도 함께 찾을지 (웹 "주변 공항 추가")')
+    ] = False
+    nearby_destination: Annotated[
+        bool,
+        Field(description='도착지 주변 공항도 함께 찾을지 (웹 "주변 공항 추가")')
+    ] = False
+
+    @field_validator('child_ages')
+    @classmethod
+    def ages_in_range(cls, value: list[int] | None) -> list[int] | None:
+        if value is None or not value:
+            # 빈 목록은 주지 않은 것과 같게 다룬다 (ID 에 `a` 칸을 붙이지 않고 출력에 `child_ages` 키도 없다)
+            return None
+        if any(not 0 <= age <= 17 for age in value):
+            raise ValueError('아이 나이는 0~17 이어야 합니다')
+        return value
+
+    @model_validator(mode='after')
+    def ages_match_counts(self) -> 'SkyscannerFlightConditions':
+        if self.child_ages is not None:
+            older = sum(1 for age in self.child_ages if age >= 2)
+            if (older, len(self.child_ages) - older) != (self.children, self.infants):
+                raise ValueError('아이 나이의 소아·유아 수가 children·infants 와 다릅니다')
+        return self
 
 
 SELF_TRANSFER_WARNING: str = '표를 따로 사서 갈아타는 셀프 환승이라 연결편을 놓쳐도 보호받지 못하고 짐을 찾아 다시 부쳐야 할 수 있습니다'
@@ -183,6 +224,29 @@ class SkyscannerSearchSummary(SearchSummary):
         int,
         Field(description='스카이스캐너가 준 항공권 수 (직항·항공사 조건을 걸기 전)')
     ]
+    child_ages: Annotated[
+        list[int] | None,
+        Field(description='아이마다의 나이. --child-age 로 준 검색에만 키가 있다')
+    ] = None
+    nearby_origin: Annotated[
+        bool,
+        Field(description='출발지 주변 공항도 함께 찾았는지. 켠 검색에만 키가 있다')
+    ] = False
+    nearby_destination: Annotated[
+        bool,
+        Field(description='도착지 주변 공항도 함께 찾았는지. 켠 검색에만 키가 있다')
+    ] = False
+
+    @model_serializer(mode='wrap')
+    def drop_unused(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        data: dict[str, object] = handler(self)
+        if self.child_ages is None:
+            data.pop('child_ages', None)
+        if not self.nearby_origin:
+            data.pop('nearby_origin', None)
+        if not self.nearby_destination:
+            data.pop('nearby_destination', None)
+        return data
 
 
 class SkyscannerFlightSearchResult(BaseModel):
@@ -213,7 +277,10 @@ class SkyscannerFlightSearchResult(BaseModel):
 def flight_id(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions, itinerary_id: str) -> str:
     """`flight` 에 넘길 항공권 ID. 같은 조건으로 다시 검색해 찾으므로 조건을 함께 담는다.
 
-    형식: `<좌석>-<성인><소아><유아>-<구간>[_<구간>…]~<항공권 ID>`, 구간은 `<출발 엔티티>.<출발 스카이 ID>.<도착 엔티티>.<도착 스카이 ID>.<YYYYMMDD>`.
+    형식: `<좌석>-<성인><소아><유아>-[a<나이를 . 로 이은 값>-][n<출발 0|1><도착 0|1>-]<구간>[_<구간>…]~<항공권 ID>`,
+    구간은 `<출발 엔티티>.<출발 스카이 ID>.<도착 엔티티>.<도착 스카이 ID>.<YYYYMMDD>`. `a` 칸은 --child-age 로 나이를 준 검색에만,
+    `n` 칸은 주변 공항을 켠 검색에만 있다 (예: `Y-110-a15-n11-95673659.ICN.128668889.NRT.20270112~11876-2701120815--32184-0-12234-2701121020`).
+    두 칸이 없는 ID 는 나이를 주지 않고 주변 공항을 끈 검색이다.
     스카이스캐너 항공권 ID 는 장소·시각·항공사로 만든 값이라 다시 검색해도 같다. 여정 사이의 '|' 는 셸에서 안전한 '_' 로 바꾼다.
     """
     leg_ids = '_'.join(
@@ -222,7 +289,9 @@ def flight_id(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions,
     )
     letter = CABIN_LETTER_BY_LABEL[conditions.cabin]
     shell_safe_id = itinerary_id.replace(SKYSCANNER_JOURNEY_SEPARATOR, JOURNEY_SEPARATOR)
-    return f'{letter}-{conditions.adults}{conditions.children}{conditions.infants}-{leg_ids}~{shell_safe_id}'
+    ages = f"a{'.'.join(str(age) for age in conditions.child_ages)}-" if conditions.child_ages else ''
+    nearby = f'n{int(conditions.nearby_origin)}{int(conditions.nearby_destination)}-' if conditions.nearby_origin or conditions.nearby_destination else ''
+    return f'{letter}-{conditions.adults}{conditions.children}{conditions.infants}-{ages}{nearby}{leg_ids}~{shell_safe_id}'
 
 
 def parse_flight_id(value: str) -> tuple[list[SkyscannerLeg], SkyscannerFlightConditions, str]:
@@ -230,6 +299,7 @@ def parse_flight_id(value: str) -> tuple[list[SkyscannerLeg], SkyscannerFlightCo
 
     Raises:
         BaenggipyoError: 형식이 다를 때 (`INVALID_ARGUMENT`).
+        pydantic.ValidationError: 나이가 17 을 넘거나 소아·유아 수와 맞지 않을 때. 감싸지 않는다 (`handle_errors` 가 요청 모델 검증 실패로 `INVALID_ARGUMENT` 를 낸다).
     """
     match = FLIGHT_ID_PATTERN.fullmatch(value.strip())
     if match is None:
@@ -250,6 +320,9 @@ def parse_flight_id(value: str) -> tuple[list[SkyscannerLeg], SkyscannerFlightCo
         children=int(match['children']),
         infants=int(match['infants']),
         cabin=CABIN_BY_LETTER[match['cabin']],
+        child_ages=[int(age) for age in match['ages'].split('.')] if match['ages'] else None,
+        nearby_origin=match['nearby'][0] == '1' if match['nearby'] else False,
+        nearby_destination=match['nearby'][1] == '1' if match['nearby'] else False,
     )
     return legs, conditions, match['itinerary_id'].replace(JOURNEY_SEPARATOR, SKYSCANNER_JOURNEY_SEPARATOR)
 
@@ -262,7 +335,7 @@ def _place_from_id(entity_id: str, sky_id: str) -> SkyscannerPlace:
 def _search_payload(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions) -> SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel:
     return SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel(
         cabin_class=CABIN_CLASS_BY_LABEL[conditions.cabin],
-        child_ages=child_ages(conditions.children, conditions.infants),
+        child_ages=passenger_ages(conditions.children, conditions.infants, conditions.child_ages),
         adults=conditions.adults,
         legs=[
             SkyscannerSearchLegModel(
@@ -272,6 +345,10 @@ def _search_payload(legs: list[SkyscannerLeg], conditions: SkyscannerFlightCondi
             )
             for leg in legs
         ],
+        options=SkyscannerRadarOptionsModel(
+            include_origin_nearby_airports=True if conditions.nearby_origin else None,
+            include_destination_nearby_airports=True if conditions.nearby_destination else None,
+        ) if conditions.nearby_origin or conditions.nearby_destination else None,
     )
 
 
@@ -329,11 +406,25 @@ def _cheapest_option(result: SkyscannerItineraryModel) -> SkyscannerPricingOptio
     return next((option for option in result.pricing_options if option.pricing_option_id == option_id), None)
 
 
+def _search_url(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions) -> str:
+    """검색 조건의 사이트 결과 페이지 주소. `search.url` 과 항공권 `url` 이 같은 값이다."""
+    return results_url(
+        legs,
+        adults=conditions.adults,
+        children=conditions.children,
+        infants=conditions.infants,
+        cabin=conditions.cabin,
+        ages=conditions.child_ages,
+        nearby_origin=conditions.nearby_origin,
+        nearby_destination=conditions.nearby_destination,
+    )
+
+
 def _shared_fields(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions) -> dict[str, object]:
     """검색 조건만으로 정해져 결과의 모든 항공권이 같은 값인 키. 검색마다 한 번 만든다."""
     return {
         'source': 'skyscanner',
-        'url': results_url(legs, adults=conditions.adults, children=conditions.children, infants=conditions.infants, cabin=conditions.cabin),
+        'url': _search_url(legs, conditions),
         'trip_type': leg_trip_type(legs),
         'cabin': conditions.cabin,
     }
@@ -459,6 +550,28 @@ def _sort_key(sort: SkyscannerFlightSort, result: SkyscannerItineraryModel) -> t
     return price_key, duration_key, departure_key
 
 
+def _reject_nearby_multi_city(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions, hint: str) -> None:
+    """다구간에 주변 공항 조건이 붙었으면 막는다. 웹 다구간 주소에는 주변 공항 매개변수가 없다.
+
+    검색(`search_flights`)과 상세(`get_flight`, 손으로 고친 ID 의 `n` 칸)가 함께 쓴다.
+
+    Raises:
+        BaenggipyoError: 다구간인데 주변 공항이 켜졌을 때 (`INVALID_ARGUMENT`).
+    """
+    if (conditions.nearby_origin or conditions.nearby_destination) and leg_trip_type(legs) == '다구간':
+        raise BaenggipyoError(code='INVALID_ARGUMENT', message='주변 공항 포함은 편도·왕복 검색에만 씁니다', hint=hint)
+
+
+def _differs_from_search(itinerary: SkyscannerItinerary, legs: list[SkyscannerLeg]) -> bool:
+    """여정의 출발·도착 공항이 검색 구간의 공항과 다른지. 도시로 검색한 쪽과 공항 코드를 모르는 쪽은 견주지 않는다."""
+    for journey, leg in zip(itinerary.journeys, legs):
+        if leg.origin.type == 'airport' and journey.departure_airport and journey.departure_airport != leg.origin.code:
+            return True
+        if leg.destination.type == 'airport' and journey.arrival_airport and journey.arrival_airport != leg.destination.code:
+            return True
+    return False
+
+
 def search_flights(
     client: SkyscannerClient,
     legs: list[SkyscannerLeg],
@@ -473,6 +586,7 @@ def search_flights(
     세운 뒤 자른다 (서버 필터 없는 대체 조회).
     """
     conditions = conditions or SkyscannerFlightConditions()
+    _reject_nearby_multi_city(legs, conditions, '--nearby-origin·--nearby-destination 을 빼거나 편도·왕복으로 찾으세요')
     # 엔티티 ID 는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다 (flight 는 ID 에서 만들어 입력 오류가 맞으니 감싸지 않는다)
     with built_from_response('스카이스캐너 항공권 검색'):
         payload = _search_payload(legs, conditions)
@@ -516,13 +630,33 @@ def search_flights(
         infants=conditions.infants,
         direct=conditions.direct,
         total_count=len(found),
-        url=results_url(legs, adults=conditions.adults, children=conditions.children, infants=conditions.infants, cabin=conditions.cabin),
+        child_ages=conditions.child_ages,
+        nearby_origin=conditions.nearby_origin,
+        nearby_destination=conditions.nearby_destination,
+        url=_search_url(legs, conditions),
     )
     shared = _shared_fields(legs, conditions)
     shown = [
         SkyscannerItinerary.model_validate(_itinerary_fields(result, agents, legs=legs, conditions=conditions, shared=shared))
         for result in matched[:limit]
     ]
+    if conditions.nearby_origin or conditions.nearby_destination:
+        different = sum(1 for itinerary in shown if _differs_from_search(itinerary, legs))
+        check_airports = 'journeys 의 공항 코드를 확인하세요'
+        if different:
+            notes.append(f'주변 공항 포함으로 찾아 출발·도착 공항이 검색한 공항과 다른 항공권 {different}개가 섞여 있습니다. {check_airports}')
+        # 도시로 검색한 쪽은 그 도시의 공항 목록을 몰라 견줄 기준이 없다. 그 도시 밖 공항이 올 수 있어 알린다
+        # (2026-12-12 서울→도쿄 + 주변 공항: 인천→이바라키(IBR)가 왔고, 주변 공항을 끈 같은 검색 앞 50건에는 IBR 이 없었다)
+        city_sides = [
+            label for label, on, place in (
+                ('출발지', conditions.nearby_origin, legs[0].origin),
+                ('도착지', conditions.nearby_destination, legs[0].destination),
+            ) if on and place.type != 'airport'
+        ]
+        if city_sides:
+            # 위 안내가 이미 붙었으면 같은 행동 문장을 되풀이하지 않는다
+            tail = '' if different else f'. {check_airports}'
+            notes.append(f"{'·'.join(city_sides)}를 도시로 검색해 주변 공항 항공권이 섞였는지 가리지 못합니다 (그 도시 밖의 공항이 올 수 있습니다){tail}")
     self_transfers = sum(1 for itinerary in shown if itinerary.self_transfer)
     if self_transfers:
         notes.append(f'self_transfer 가 true 인 항공권 {self_transfers}개는 {SELF_TRANSFER_WARNING}')
@@ -601,26 +735,52 @@ def _sonar_stopped_note(stopped: BaenggipyoError | httpx.HTTPError | None) -> st
     return '스카이스캐너 판매처 가격 갱신 요청이 실패해 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다'
 
 
+def _sonar_leg_entities(
+    legs: list[SkyscannerLeg],
+    conditions: SkyscannerFlightConditions,
+    result: SkyscannerItineraryModel,
+) -> list[tuple[str, str]]:
+    """sonar 요청 구간마다 (출발 엔티티 ID, 도착 엔티티 ID).
+
+    주변 공항을 켠 검색에서는 찾은 항공권이 검색한 공항이 아니라 주변 공항(예: 검색 ICN→NRT 의 GMP→HND)일 수 있다. 검색한 공항을 보내면 sonar 가
+    404(`Itinerary not found in state`)를 주므로 그 항공권의 실제 공항 엔티티를 보낸다 (2026-12-12 실측). 항공권에 공항 엔티티가 없는 구간은 검색 구간 값이다.
+    주변 공항이 꺼져 있으면 도시로 검색한 항공권도 지금처럼 검색 구간의 엔티티를 그대로 보낸다.
+    """
+    # 리뷰 오탐 (2026-12-12): 도시로 검색해도(서울→도쿄 + 주변 공항) 항공권의 공항 엔티티(인천·하네다)를
+    # 보내면 판매처가 온다 (실측 4곳)
+    nearby = conditions.nearby_origin or conditions.nearby_destination
+    entities = []
+    for index, leg in enumerate(legs):
+        origin, destination = leg.origin.entity_id, leg.destination.entity_id
+        if nearby and index < len(result.legs):
+            actual = result.legs[index]
+            origin = (actual.origin.entity_id if actual.origin else None) or origin
+            destination = (actual.destination.entity_id if actual.destination else None) or destination
+        entities.append((origin, destination))
+    return entities
+
+
 def _sonar_payload(
     legs: list[SkyscannerLeg],
     conditions: SkyscannerFlightConditions,
     itinerary_id: str,
     session_id: str | None,
+    result: SkyscannerItineraryModel,
 ) -> SkyscannerSonarItineraryDetailsV3RequestPayloadModel:
     return SkyscannerSonarItineraryDetailsV3RequestPayloadModel(
         itinerary_id=itinerary_id,
         search_session_id=session_id or None,
         search_request_details=SkyscannerSonarSearchRequestDetailsModel(
             adults=conditions.adults,
-            child_ages=child_ages(conditions.children, conditions.infants),
+            child_ages=passenger_ages(conditions.children, conditions.infants, conditions.child_ages),
             cabin_class=CABIN_CLASS_BY_LABEL[conditions.cabin],
             legs=[
                 SkyscannerSonarLegModel(
-                    origin_entity_id=leg.origin.entity_id,
-                    destination_entity_id=leg.destination.entity_id,
+                    origin_entity_id=origin_entity_id,
+                    destination_entity_id=destination_entity_id,
                     date=SkyscannerSonarDateModel(year=int(leg.date[:4]), month=int(leg.date[5:7]), day=int(leg.date[8:])),
                 )
-                for leg in legs
+                for leg, (origin_entity_id, destination_entity_id) in zip(legs, _sonar_leg_entities(legs, conditions, result))
             ],
         ),
     )
@@ -637,6 +797,7 @@ def _run_sonar(
     conditions: SkyscannerFlightConditions,
     itinerary_id: str,
     session_id: str | None,
+    result: SkyscannerItineraryModel,
     value: str,
 ) -> tuple[SkyscannerSonarItineraryDetailsV3ResponseModel, bool, BaenggipyoError | httpx.HTTPError | None]:
     """항공권의 판매처 운임을 웹 상세 화면처럼 받는다 (상세 1회 + 완료 표시가 올 때까지 폴링).
@@ -650,6 +811,7 @@ def _run_sonar(
     (`itinerary` 를 한 번이라도 받았으면 항공권은 있으니 뒤의 null 은 세지 않고 완료 표시나 시간 상한까지 계속 묻는다).
 
     Args:
+        result: 검색에서 찾은 그 항공권 (주변 공항을 켠 검색이면 요청 구간을 이 항공권의 실제 공항으로 보낸다, `_sonar_leg_entities`).
         value: 사용자가 넣은 항공권 ID (에러 문구에 쓴다. `itinerary_id` 는 내부 ID 라 쓰지 않는다).
 
     Returns:
@@ -658,7 +820,7 @@ def _run_sonar(
     """
     # 앞 응답의 값(세션 ID)으로 만드는 요청이라 검증 실패는 입력 오류(INVALID_ARGUMENT)가 아니다
     with built_from_response('스카이스캐너 판매처 가격 조회'):
-        payload = _sonar_payload(legs, conditions, itinerary_id, session_id)
+        payload = _sonar_payload(legs, conditions, itinerary_id, session_id, result)
     response = client.run_request_sonar_itinerary_details_v3(payload)
     # 리뷰 수정 (2026-11-29): 뒤 응답이 null·빈 운임이어도 받은 운임을 버리지 않는다 (review-checklist correctness-1). 완료 여부·멈춘 까닭은 마지막 응답·상황으로 정한다
     # 운임 목록이 비지 않은 새 응답은 그 운임이 모두 가격 없음이어도 이긴다 (같은 판매처 목록에 대한 서버의 새 판단으로 본다. 가격 있음 판정은 `_sonar_offers` 한 곳에만 둔다)
@@ -824,6 +986,8 @@ def get_flight(
         httpx.HTTPError: 판매처 가격 폴링 요청이 실패했는데(서버 오류 재시도 끝·전송 오류) 판매처 운임을 아직 받지 못했을 때. 원래 종류대로 올려 `handle_errors` 가 코드·힌트를 붙인다.
     """
     legs, conditions, itinerary_id = parse_flight_id(value)
+    # search_flights 는 이런 ID 를 만들지 않는다. 손으로 고친 ID 에서만 온다
+    _reject_nearby_multi_city(legs, conditions, 'search flights 결과의 id 를 그대로 넣으세요')
     response, completed, stopped, session_id = run_search(client, _search_payload(legs, conditions))
     found = response.itineraries.results if response.itineraries else []
     result = next((result for result in found if result.id == itinerary_id), None)
@@ -837,7 +1001,7 @@ def get_flight(
         raise fare_missing_error('skyscanner', value, cut_short=not completed, reason='NOT_IN_RESULTS', alternative='naver')
     # 큰 검색 응답은 수백 MB 라 판매처 가격 폴링 동안 들고 있지 않는다
     del response, found
-    sonar, sonar_completed, sonar_stopped = _run_sonar(client, legs, conditions, itinerary_id, session_id, value)
+    sonar, sonar_completed, sonar_stopped = _run_sonar(client, legs, conditions, itinerary_id, session_id, result, value)
     groups, unpriced, unreadable, pending = _sonar_offers(result, sonar, conditions)
     if not groups:
         # 가격 있는 판매처 운임을 하나도 받지 못했다. 멈춘 까닭(요청 제한·세션 ID 없음·null 이 이어짐·폴링 실패)이 있으면 그 에러로 내고,

@@ -54,7 +54,7 @@ class SkyscannerSonarSearchRequestDetailsModel(RequestModel):
     ] = 1
     child_ages: Annotated[
         list[int],
-        Field(description='소아·유아 나이 (유아는 0~1)', alias='childAges')
+        Field(description='아이마다의 나이 0~17 (유아는 0~1)', alias='childAges')
     ] = []
     cabin_class: Annotated[
         SkyscannerCabinClass,

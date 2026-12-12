@@ -156,7 +156,7 @@ class FlightConditions(RequestModel):
     ] = 1
     children: Annotated[
         int,
-        Field(ge=0, le=MAX_PASSENGERS_PER_TYPE, description='소아 수 (만 2~11세)')
+        Field(ge=0, le=MAX_PASSENGERS_PER_TYPE, description='소아 수 (만 2~11세. 스카이스캐너에서 아이 나이를 따로 줬으면 2~17세)')
     ] = 0
     infants: Annotated[
         int,

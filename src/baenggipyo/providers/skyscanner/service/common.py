@@ -133,15 +133,32 @@ def child_ages(children: int, infants: int) -> list[int]:
     return [CHILD_AGE] * children + [INFANT_AGE] * infants
 
 
-def results_url(legs: list[SkyscannerLeg], *, adults: int, children: int, infants: int, cabin: CabinClass) -> str:
+def passenger_ages(children: int, infants: int, ages: list[int] | None) -> list[int]:
+    """요청에 넣을 아이 나이. `ages` 를 주면 그대로, 없으면 소아·유아 대표 나이로 채운다."""
+    return list(ages) if ages is not None else child_ages(children, infants)
+
+
+def results_url(
+    legs: list[SkyscannerLeg],
+    *,
+    adults: int,
+    children: int,
+    infants: int,
+    cabin: CabinClass,
+    ages: list[int] | None,
+    nearby_origin: bool,
+    nearby_destination: bool,
+) -> str:
     """사이트 검색 결과 페이지 URL (홈 번들의 URL 생성 규칙).
 
     편도·왕복은 `/transport/flights/{출발}/{도착}/{YYMMDD}[/{YYMMDD}]/`, 다구간은 `/transport/d/{출발}/{YYYY-MM-DD}/{도착}/…/`.
+    웹 결과 화면 주소는 주변 공항을 `outboundaltsenabled`(출발)·`inboundaltsenabled`(도착), 아이 나이를 `childrenv2`(`|` 로 이은 값)로 담고,
+    다구간 주소에는 주변 공항·`rtn` 을 붙이지 않는다 (FlightsSearchControls·FlightsDayView 번들, 2026-12-12).
     """
     query: dict[str, str | int] = {
         'adultsv2': adults,
         'cabinclass': CABIN_CLASS_BY_LABEL[cabin].lower().replace('_', ''),
-        'childrenv2': '|'.join(str(age) for age in child_ages(children, infants)),
+        'childrenv2': '|'.join(str(age) for age in passenger_ages(children, infants, ages)),
     }
     trip_type = leg_trip_type(legs)
     if trip_type == '다구간':
@@ -152,6 +169,10 @@ def results_url(legs: list[SkyscannerLeg], *, adults: int, children: int, infant
     if trip_type == '왕복':
         path += f'/{legs[1].date.replace("-", "")[2:]}'
     query['rtn'] = 1 if trip_type == '왕복' else 0
+    if nearby_origin:
+        query['outboundaltsenabled'] = 'true'
+    if nearby_destination:
+        query['inboundaltsenabled'] = 'true'
     return f'{SITE_URL}/transport/flights{path}/?{urlencode(query)}'
 
 

@@ -99,8 +99,30 @@ class SkyscannerSegmentModel(ResponseModel):
     ] = None
 
 
+class SkyscannerLegPlaceModel(ResponseModel):
+    """여정의 출발·도착 공항 (2026-12-12 실측 `{"id": "GMP", "entityId": "128668604", "displayCode": "GMP", "name": "서울 김포", …}`)."""
+
+    entity_id: Annotated[
+        str | None,
+        Field(description='공항 엔티티 ID', alias='entityId')
+    ] = None
+    display_code: Annotated[
+        str | None,
+        Field(description='IATA 공항 코드', alias='displayCode')
+    ] = None
+
+
 class SkyscannerLegModel(ResponseModel):
     """한 방향 여정."""
+
+    origin: Annotated[
+        SkyscannerLegPlaceModel | None,
+        Field(description='여정 출발 공항. 주변 공항을 켠 검색에서는 검색한 공항과 다를 수 있다 (2026-12-12 GMP)')
+    ] = None
+    destination: Annotated[
+        SkyscannerLegPlaceModel | None,
+        Field(description='여정 도착 공항. 주변 공항을 켠 검색에서는 검색한 공항과 다를 수 있다')
+    ] = None
 
     duration_in_minutes: Annotated[
         int | None,
