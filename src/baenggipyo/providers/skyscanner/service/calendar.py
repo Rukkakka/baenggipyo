@@ -24,7 +24,18 @@ from baenggipyo.providers.skyscanner.service.common import (
     SkyscannerPlace,
 )
 
-from typing import Annotated
+from typing import (
+    Annotated,
+    Literal,
+)
+
+
+# 스카이스캐너 달력의 가격 등급(`group`). 웹 날짜 선택 창이 범례에 쓰는 등급이다 (DatePicker 조각, 2026-12-12). 한국어 낱말은 baenggipyo 가 정했다
+PRICE_LEVEL_BY_GROUP: dict[str, Literal['낮음', '보통', '높음']] = {
+    'low': '낮음',
+    'medium': '보통',
+    'high': '높음',
+}
 
 
 class SkyscannerCalendarResult(BaseModel):
@@ -57,7 +68,7 @@ class SkyscannerCalendarResult(BaseModel):
     cheapest_days: CheapestDays
     days: Annotated[
         list[CalendarDay],
-        Field(description='날짜별 추정 최저가 (값이 있는 날만, 날짜 순)')
+        Field(description='날짜별 추정 최저가와 가격 등급(`price_level`) (값이 있는 날만, 날짜 순)')
     ]
     notes: Annotated[
         list[str],
@@ -66,7 +77,7 @@ class SkyscannerCalendarResult(BaseModel):
 
 
 def get_calendar(client: SkyscannerClient, origin: SkyscannerPlace, destination: SkyscannerPlace, *, month: str) -> SkyscannerCalendarResult:
-    """한 달의 편도 날짜별 추정 최저가 (요청 1회. 366일치를 받아 그 달만 남긴다)."""
+    """한 달의 편도 날짜별 추정 최저가 (요청 1회. 366일치를 받아 그 달만 남긴다). 날마다 응답의 `group` 으로 가격 등급을 붙인다."""
     # 스카이 ID 는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다
     with built_from_response('스카이스캐너 날짜별 최저가'):
         payload = SkyscannerSearchIntentPricecalendarV1RequestPayloadModel(
@@ -76,7 +87,11 @@ def get_calendar(client: SkyscannerClient, origin: SkyscannerPlace, destination:
     response = client.run_request_search_intent_pricecalendar_v1(payload)
     # 웹 달력도 금액을 올림해 보여 준다 (Math.ceil, 2026-11-28)
     days = [
-        CalendarDay(date=day.day, min_price_per_adult_krw=math.ceil(day.price))
+        CalendarDay(
+            date=day.day,
+            min_price_per_adult_krw=math.ceil(day.price),
+            price_level=PRICE_LEVEL_BY_GROUP.get(day.group or ''),
+        )
         for day in (response.flights.days if response.flights else [])
         if day.day.startswith(month) and day.price is not None
     ]

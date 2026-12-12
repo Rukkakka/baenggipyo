@@ -180,7 +180,7 @@ def calendar_command(
 ) -> None:
     """한 달의 편도 날짜별 최저가 (요청 3회: 공항 해석 2회 + 달력 1회). 실시간이 아닌 추정가이고 편도만 된다.
 
-    가격(min_price_per_adult_krw)은 성인 1명 기준이다.
+    가격(min_price_per_adult_krw)은 성인 1명 기준이다. 날마다 가격 등급(price_level: 낮음·보통·높음)이 붙는다.
 
     예: baenggipyo skyscanner calendar ICN NRT --month 2026-11
     """

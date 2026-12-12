@@ -747,6 +747,10 @@ class CalendarDay(FlightModel):
         int | None,
         Field(description='그날 최저가 항공편의 경유 횟수 (0 = 직항). 소스가 줄 때만 키가 있다 (네이버). 소스가 값을 비워 주면 null. 네이버는 요약 값이라 갈아타지 않고 내렸다 뜨는 경유를 세지 않아 search flights 의 stops 보다 적을 수 있다')
     ] = None
+    price_level: Annotated[
+        Literal['낮음', '보통', '높음'] | None,
+        Field(description='그날 가격이 싼 편인지 비싼 편인지 (소스가 매긴 등급). 소스가 줄 때만 키가 있다 (스카이스캐너). 소스가 값을 비워 주거나 모르는 등급이면 null')
+    ] = None
     round_trip: Annotated[
         bool,
         Field(exclude=True, description='왕복 달력인지 (출력하지 않음)')
@@ -754,7 +758,7 @@ class CalendarDay(FlightModel):
 
     def not_applicable_fields(self) -> frozenset[str]:
         # 소스가 채우지 않은 필드(만들 때 인자로 넘기지 않은 것)는 해당 없음이라 키를 뺀다. None 을 명시해 넘기면 모름(null)이다
-        omitted = {name for name in ('airline_codes', 'stops') if name not in self.model_fields_set}
+        omitted = {name for name in ('airline_codes', 'stops', 'price_level') if name not in self.model_fields_set}
         if not self.round_trip:
             omitted.add('return_date')
         return frozenset(omitted)
