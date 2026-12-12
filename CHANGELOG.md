@@ -14,10 +14,16 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 - 네이버 국제선 `flight` 판매처 운임의 `overseas_seller`(웹이 "해외업체" 로 표시하는 판매처)와 해외업체일 때만 있는 `korean_website`·`korean_cs`(한국어 사이트·고객센터 운영) (#213)
 - 네이버 `calendar` 의 `--depart YYYY-MM-DD`(가는 날을 정하고 오는 날별 왕복 최저가)·`--anytime`(달을 정하지 않고 약 1년 중 싼 순)·`--limit`(`--anytime` 의 날 수, 기본 20·최대 100)과 날마다 붙는 `airline_codes`·`stops` (#215)
 - 네이버 `explore` 목적지마다 `stops`·`origin_airport`·`airline_codes`·`duration_minutes` (#215)
+- 스카이스캐너 `deals` 명령: 스카이스캐너가 고른 도시의 그 달 지표 가격·평소 가격·평소보다 얼마 싼지 (웹 첫 화면의 "더 저렴한 항공권" 카드가 쓰는 요청). 가장 싼 도시 목록이 아니라 스카이스캐너가 고른 도시만 싼 순으로 세운 것이고, 추정가라 날짜를 주지 않는다 (#219)
+- 스카이스캐너 `search flights` 의 `--nearby-origin`·`--nearby-destination`: 출발지·도착지 주변 공항도 함께 찾는다 (웹 "주변 공항 추가", 편도·왕복만). 켠 쪽만 `search.nearby_origin`·`search.nearby_destination` 이 있고, 항공권 ID 에 `n` 칸이 생긴다 (옛 ID 는 그대로 열린다) (#220)
+- 스카이스캐너 `search flights` 의 `--child-age`: 아이마다의 나이(0~17). 12~17세를 성인이나 8세가 아닌 그 나이로 찾는다. `--child-age` 를 준 검색에만 `search.child_ages` 가 있고, 항공권 ID 에 `a` 칸이 생긴다 (옛 ID 는 그대로 열린다) (#220)
+- 스카이스캐너 `flight` 판매처의 `seller_rating`(평점 0~5)·`seller_review_count`(후기 수). 평점을 주지 않으면 둘 다 `null`, 후기 수가 0 이면 평점은 `null`·후기 수는 `0` 이다 (#221)
+- 스카이스캐너 `calendar` 의 날짜별 `price_level`(`낮음`·`보통`·`높음`): 스카이스캐너가 매긴 가격 등급 (#222)
 
 ### 수정
 
 - 네이버 국제선 `stops`·`stopover_airports` 가 한 구간 안에서 갈아타지 않고 내렸다 뜨는 경유도 세어 웹 "경유 N" 과 같아졌다. 전에는 구간 수 - 1 로 세어 웹보다 적었으므로 `stops` 가 전보다 커질 수 있고 `stopover_airports` 에 공항이 더 들어간다 (#214)
+- 스카이스캐너 `explore --direct` 의 `notes` 가 직항으로 거를 수 없는 `calendar` 대신 `search flights --direct` 로 날짜를 확인하라고 알린다. 달을 정한 편도 결과는 `calendar` 에 그 달(`--month`)을 주라고 함께 알린다 (#223)
 
 ## 0.9.0 — 2026-12-07
 

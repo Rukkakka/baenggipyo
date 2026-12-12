@@ -28,6 +28,7 @@ from baenggipyo.cli.options import (
     SortOption,
 )
 from baenggipyo.cli.output import (
+    MAX_PASSENGERS,
     emit,
     handle_errors,
     one_of,
@@ -45,6 +46,11 @@ from baenggipyo.providers.skyscanner.service.airport import (
     search_airports,
 )
 from baenggipyo.providers.skyscanner.service.calendar import get_calendar
+from baenggipyo.providers.skyscanner.service.deals import (
+    DEALS_DEFAULT_LIMIT,
+    DEALS_MAX_LIMIT,
+    get_deals,
+)
 from baenggipyo.providers.skyscanner.service.explore import (
     EXPLORE_DEFAULT_LIMIT,
     EXPLORE_MAX_LIMIT,
@@ -67,7 +73,22 @@ from typing import Annotated
 
 SOURCE: str = 'skyscanner'
 # 두 소스 공용 AdultsOption 은 1~9 로 보이는데 스카이스캐너는 8명까지다. max 를 주면 네이버를 안내하는 BadParameter 가 사라져 주지 않는다
-SkyscannerAdultsOption = Annotated[int, typer.Option('--adults', min=1, help=f'성인 수 (만 12세 이상, {MAX_ADULTS}명까지)')]
+SkyscannerAdultsOption = Annotated[
+    int,
+    typer.Option('--adults', min=1, help=f'성인 수 (만 12세 이상, {MAX_ADULTS}명까지. --child-age 로 12~17세를 따로 주면 그 아이는 넣지 않는다)')
+]
+ChildAgeOption = Annotated[
+    list[str] | None,
+    typer.Option('--child-age', help='아이마다의 나이 0~17 (만 나이). 반복하거나 쉼표로 구분 (예: --child-age 15,8). 주면 그 나이 그대로 찾고 --children·--infants 와 함께 쓸 수 없다. 2세 미만은 유아로 센다')
+]
+NearbyOriginOption = Annotated[
+    bool,
+    typer.Option('--nearby-origin', help='출발지 주변 공항도 함께 찾는다 (스카이스캐너 웹의 "주변 공항 추가". 예: 인천이면 김포도). 편도·왕복만')
+]
+NearbyDestinationOption = Annotated[
+    bool,
+    typer.Option('--nearby-destination', help='도착지 주변 공항도 함께 찾는다 (예: 나리타면 하네다도). 편도·왕복만')
+]
 
 app = typer.Typer(
     help='스카이스캐너 (skyscanner.co.kr) 항공권 조회 (국내선 포함). 금액은 원, 시각은 각 공항 현지 시각.',
@@ -91,6 +112,24 @@ def search_airports_command(
         emit(search_airports(client, query, limit=limit), pretty)
 
 
+def parse_child_ages(values: list[str] | None) -> list[int] | None:
+    """`--child-age 15,8` / `--child-age 15 --child-age 8` 을 나이 목록으로. 주지 않았으면 None."""
+    if values is None:
+        return None
+    ages = []
+    for value in values:
+        for part in value.split(','):
+            part = part.strip()
+            if not part:
+                continue
+            if not part.isascii() or not part.isdigit() or int(part) > 17:
+                raise typer.BadParameter(f'아이 나이는 0~17 로 주세요: {part}', param_hint='--child-age')
+            ages.append(int(part))
+    if not ages:
+        raise typer.BadParameter('아이 나이를 주세요 (예: --child-age 15,8)', param_hint='--child-age')
+    return ages
+
+
 @search_app.command('flights')
 def search_flights_command(
     origin: OriginArgument = None,
@@ -101,6 +140,9 @@ def search_flights_command(
     adults: SkyscannerAdultsOption = 1,
     children: ChildrenOption = 0,
     infants: InfantsOption = 0,
+    child_age: ChildAgeOption = None,
+    nearby_origin: NearbyOriginOption = False,
+    nearby_destination: NearbyDestinationOption = False,
     cabin: CabinOption = '일반석',
     direct: DirectOption = False,
     airline: AirlineOption = None,
@@ -118,12 +160,31 @@ def search_flights_command(
 
     가격은 모든 승객 합계다 (성인 1명이면 1인 요금과 같다). 직항·항공사·출발 시각대 조건과 정렬은 받은 결과에서 baenggipyo 가 한다.
     스카이스캐너는 성인 8명까지다 (웹과 같다).
+    --child-age 를 주지 않으면 소아는 8세, 유아는 1세로 찾는다. 주변 공항(--nearby-origin·--nearby-destination)을 켜면 journeys 의 공항이 입력과 다를 수 있다.
 
     예: baenggipyo skyscanner search flights GMP CJU --depart 2026-11-15 --return 2026-11-17
     """
     raw_legs = parse_legs(origin, destination, depart, return_, leg)
     depart_hours, return_hours = parse_leg_hours(raw_legs, depart_time, return_time)
-    validate_passengers(adults, children, infants)
+    child_ages = parse_child_ages(child_age)
+    if child_ages is not None:
+        if children or infants:
+            raise typer.BadParameter('--child-age 는 --children·--infants 와 함께 쓸 수 없습니다', param_hint='--child-age')
+        children = sum(1 for age in child_ages if age >= 2)
+        infants = len(child_ages) - children
+        # validate_passengers 의 문구는 쓰지 않은 --children·--infants 를 가리킨다. --child-age 로 준 검색은 그 옵션으로 알린다
+        if adults + len(child_ages) > MAX_PASSENGERS:
+            raise typer.BadParameter(
+                f'승객은 모두 {MAX_PASSENGERS}명까지입니다 (성인 {adults}명 + 아이 {len(child_ages)}명)', param_hint='--adults/--child-age',
+            )
+        if infants > adults:
+            raise typer.BadParameter(
+                f'2세 미만 아이(유아로 셉니다) {infants}명은 성인 수({adults})보다 많을 수 없습니다', param_hint='--child-age',
+            )
+    else:
+        validate_passengers(adults, children, infants)
+    if (nearby_origin or nearby_destination) and len(raw_legs) > 2:
+        raise typer.BadParameter('주변 공항 포함은 편도·왕복 검색에만 씁니다', param_hint='--nearby-origin/--nearby-destination')
     if adults > MAX_ADULTS:
         raise typer.BadParameter(
             f'스카이스캐너는 성인 {MAX_ADULTS}명까지 찾을 수 있습니다. 성인 {MAX_ADULTS}명 이하로 나눠 찾거나, 성인 9명까지 받는 네이버로 찾으세요',
@@ -135,6 +196,9 @@ def search_flights_command(
             adults=adults,
             children=children,
             infants=infants,
+            child_ages=child_ages,
+            nearby_origin=nearby_origin,
+            nearby_destination=nearby_destination,
             cabin=one_of(cabin, CABIN_CLASSES, '--cabin', CABIN_ALIASES),
             direct=direct,
             airlines=parse_airlines(airline),
@@ -180,7 +244,7 @@ def calendar_command(
 ) -> None:
     """한 달의 편도 날짜별 최저가 (요청 3회: 공항 해석 2회 + 달력 1회). 실시간이 아닌 추정가이고 편도만 된다.
 
-    가격(min_price_per_adult_krw)은 성인 1명 기준이다.
+    가격(min_price_per_adult_krw)은 성인 1명 기준이다. 날마다 가격 등급(price_level: 낮음·보통·높음)이 붙는다.
 
     예: baenggipyo skyscanner calendar ICN NRT --month 2026-11
     """
@@ -222,4 +286,36 @@ def explore_command(
     with handle_errors(SOURCE), SkyscannerClient() as client:
         [origin_place] = resolve_places(client, origin)
         result = explore(client, origin_place, month=month_value, round_trip=round_trip, direct=direct, limit=limit)
+        emit(result, pretty, notes=result.notes)
+
+
+@app.command('deals')
+def deals_command(
+    origin: Annotated[
+        str,
+        typer.Argument(help='출발 IATA 공항·도시 코드 또는 이름 (예: SEL, ICN)')
+    ],
+    month: MonthOption = None,
+    one_way: Annotated[
+        bool,
+        typer.Option('--one-way', help='편도 가격으로 본다 (기본은 스카이스캐너 웹처럼 같은 달 안의 왕복)')
+    ] = False,
+    direct: DirectOption = False,
+    limit: Annotated[
+        int,
+        typer.Option('--limit', min=1, max=DEALS_MAX_LIMIT, help='스카이스캐너에 청하는 도시 수 (웹은 6. 받는 수는 이보다 적을 수 있다)')
+    ] = DEALS_DEFAULT_LIMIT,
+    pretty: PrettyOption = None,
+) -> None:
+    """평소보다 싼 도시: 스카이스캐너가 고른 도시의 그 달 지표 가격과 평소 가격을 싼 순으로 (요청 2회: 공항 해석 + 조회). 지표 가격(추정가)이고 날짜는 주지 않는다.
+
+    지표 가격(indicative_price_per_adult_krw)은 성인 1명 기준이고 왕복이면 왕복 합계다. 그 달 최저가가 아니다. 평소 가격(usual_price_per_adult_krw)보다 쌀 때만 그 차이(cheaper_than_usual_per_adult_krw)가 붙는다.
+    스카이스캐너가 고른 도시만 오므로 가장 싼 도시가 빠져 있을 수 있다. 모든 도시의 최저가는 explore 로 본다 (같은 달 --month 를 주고, 왕복은 --round-trip, 직항만이면 --direct 도 함께 준다).
+
+    예: baenggipyo skyscanner deals SEL --month 2027-01
+    """
+    month_value = parse_month(month, '--month')
+    with handle_errors(SOURCE), SkyscannerClient() as client:
+        [origin_place] = resolve_places(client, origin)
+        result = get_deals(client, origin_place, month=month_value, round_trip=not one_way, direct=direct, limit=limit)
         emit(result, pretty, notes=result.notes)

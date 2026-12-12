@@ -25,6 +25,7 @@
 - 날짜별 최저가(추정가): `<소스> calendar <출발> <도착> --month YYYY-MM` (왕복은 네이버 `--trip-days N`)
 - 목적지 미정(어디든지, 추정가): `<소스> explore <출발> --month YYYY-MM`
 - 가격 변동(지난 60일, 네이버 국제선만): `naver price-history <출발> <도착> --depart YYYY-MM-DD [--return YYYY-MM-DD]`
+- 평소보다 싼 도시(추정가, 스카이스캐너만): `skyscanner deals <출발> --month YYYY-MM`
 - 공항 후보: `<소스> search airports <이름>` (후보를 사용자에게 보여 줄 때만)
 - 요청 제한 상태: `baenggipyo limits` (요청 없음)
 - 처음 한 번(업데이트한 뒤에도 한 번): `baenggipyo install-browser`. 요청에 쓰는 Chromium 을 받는다 (수백 MB). 안 했으면 조회가 `BROWSER_UNAVAILABLE` 로 멈춘다. 조회 명령은 브라우저를 띄우느라 몇 초 더 걸린다
@@ -93,4 +94,8 @@
 - 직항·항공사 조건과 정렬은 받은 결과에서 baenggipyo 가 한다. 국내선 왕복은 결과가 수천 건이라 느리다.
 - `flight <id>` 는 같은 조건으로 다시 검색해 찾고, 판매처 가격은 웹 상세 화면과 같은 값이라 `search flights` 의 가격·`seller_count` 와 다를 수 있다. 사용자에게는 `flight` 값을 말한다. `flight` 의 대표 가격은 웹 맨 윗줄 가격이라 `offers` 의 최저가보다 비쌀 수 있으니, 최저가는 `offers` 에서 고른다. 한 번에 3~11회 들어 꼭 필요한 항공권만 연다.
 - `self_transfer: true` 는 표를 따로 사서 갈아타는 셀프 환승이다. 연결편을 놓쳐도 보호받지 못하고 짐을 다시 부쳐야 할 수 있으니, 일반 경유편처럼 말하지 말고 이 위험을 함께 알린다. `self_transfer` 키가 없으면 셀프 환승이 아니다 (`null` 은 모름).
-- `calendar` 는 편도만 된다. `explore` 는 목적지 IATA 코드를 주지 않고(`code: null`) `sky_code`(`CJUA`)는 검색에 쓸 수 없으니 `city` 이름으로 찾는다. `explore` 가격은 그 기간 어느 날의 최저가라 `calendar` 로 그날을 찾은 뒤 `search flights` 한다. `min_price_per_adult_krw` 가 `null` 인 도시는 가격을 모르는 곳이니(맨 뒤에 온다) 싸다고도 비싸다고도 말하지 않는다.
+- `calendar` 는 편도만 된다. `explore` 는 목적지 IATA 코드를 주지 않고(`code: null`) `sky_code`(`CJUA`)는 검색에 쓸 수 없으니 `city` 이름으로 찾는다. `explore` 가격은 그 기간 어느 날의 최저가라 편도면 `calendar`(그 달 `--month`)로 그날을 찾은 뒤 `search flights` 하고, 왕복이나 `--direct` 면 그 기간 날짜로 `search flights` 한다 (`calendar` 는 편도만, 직항 거르기 없음). `min_price_per_adult_krw` 가 `null` 인 도시는 가격을 모르는 곳이니(맨 뒤에 온다) 싸다고도 비싸다고도 말하지 않는다.
+- `deals` 는 스카이스캐너가 고른 도시만 싼 순으로 세운 것이라 가장 싼 도시가 빠질 수 있고(모든 도시의 최저가는 같은 달 `--month` 를 준 `explore`, 왕복은 `--round-trip`, 직항은 `--direct` 도) 날짜가 없다. 값(`indicative_price_per_adult_krw`)은 지표 가격이지 그 달 최저가가 아니다. 고른 도시는 `explore` 처럼 날짜를 찾는다. `cheaper_than_usual_per_adult_krw` 는 평소보다 쌀 때만 있다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#6-deals--평소보다-싼-도시)
+- 12~17세 아이는 `--child-age 15` 처럼 나이로 준다 (`--adults` 에 넣으면 조금 비싸게, `--children` 에 넣으면 8세 요금으로 나온다). [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#2-search-flights--항공권-찾기)
+- `--nearby-origin`·`--nearby-destination` 을 켜면 `journeys` 의 공항이 입력과 다를 수 있으니 사용자에게 보여 줄 때 공항 코드를 확인한다 (편도·왕복만).
+- `flight` 의 `seller_rating` 은 스카이스캐너가 주는 판매처 평점(0~5)이고 후기가 없으면 `null` 이다. `calendar` 의 `price_level`(`낮음`·`보통`·`높음`)은 스카이스캐너가 날짜마다 매긴 등급이다.

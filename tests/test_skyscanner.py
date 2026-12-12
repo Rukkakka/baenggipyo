@@ -120,6 +120,25 @@ def test_flight_id_round_trips_round_trip_itinerary() -> None:
     assert parsed_id == itinerary_id
 
 
+def test_flight_id_carries_child_ages_and_nearby_airports() -> None:
+    # 나이·주변 공항은 ID 에 담겨야 flight 가 같은 검색을 다시 돌린다. 옛 ID(두 칸 없음)는 그대로 받고, 새 조건이 없으면 ID 가 옛 모양과 같다
+    seoul = SkyscannerPlace(code='ICN', type='airport', sky_id='ICN', entity_id='95673659')
+    narita = SkyscannerPlace(code='NRT', type='airport', sky_id='NRT', entity_id='128668889')
+    legs = [SkyscannerLeg(origin=seoul, destination=narita, date='2027-01-12')]
+    itinerary_id = '11876-2701120815--32184-0-12234-2701121020'
+    conditions = SkyscannerFlightConditions(children=1, infants=1, adults=1, child_ages=[15, 1], nearby_origin=True, nearby_destination=True)
+    value = flight_id(legs, conditions, itinerary_id)
+    assert value == f'Y-111-a15.1-n11-95673659.ICN.128668889.NRT.20270112~{itinerary_id}'
+    _, parsed, parsed_id = parse_flight_id(value)
+    assert (parsed.child_ages, parsed.nearby_origin, parsed.nearby_destination, parsed_id) == ([15, 1], True, True, itinerary_id)
+    _, only_origin, _ = parse_flight_id(f'Y-100-n10-95673659.ICN.128668889.NRT.20270112~{itinerary_id}')
+    assert (only_origin.nearby_origin, only_origin.nearby_destination) == (True, False)
+    plain = flight_id(legs, SkyscannerFlightConditions(), itinerary_id)
+    assert plain == f'Y-100-95673659.ICN.128668889.NRT.20270112~{itinerary_id}'
+    _, old, _ = parse_flight_id(plain)
+    assert (old.child_ages, old.nearby_origin, old.nearby_destination) == (None, False, False)
+
+
 # --- 검색 폴링 ---
 
 def test_search_returns_received_results_when_next_poll_hits_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:

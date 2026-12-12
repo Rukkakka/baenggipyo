@@ -1,4 +1,4 @@
-"""두 모듈 이상이 쓰는 장소·구간 모델, 좌석 코드표, 결과 페이지 URL, 검색 폴링."""
+"""두 모듈 이상이 쓰는 장소·구간 모델, 좌석 코드표, 결과 페이지 URL, 검색 폴링, 지표 가격의 날짜 찾기 안내."""
 
 import time
 from urllib.parse import urlencode
@@ -133,15 +133,32 @@ def child_ages(children: int, infants: int) -> list[int]:
     return [CHILD_AGE] * children + [INFANT_AGE] * infants
 
 
-def results_url(legs: list[SkyscannerLeg], *, adults: int, children: int, infants: int, cabin: CabinClass) -> str:
+def passenger_ages(children: int, infants: int, ages: list[int] | None) -> list[int]:
+    """요청에 넣을 아이 나이. `ages` 를 주면 그대로, 없으면 소아·유아 대표 나이로 채운다."""
+    return list(ages) if ages is not None else child_ages(children, infants)
+
+
+def results_url(
+    legs: list[SkyscannerLeg],
+    *,
+    adults: int,
+    children: int,
+    infants: int,
+    cabin: CabinClass,
+    ages: list[int] | None,
+    nearby_origin: bool,
+    nearby_destination: bool,
+) -> str:
     """사이트 검색 결과 페이지 URL (홈 번들의 URL 생성 규칙).
 
     편도·왕복은 `/transport/flights/{출발}/{도착}/{YYMMDD}[/{YYMMDD}]/`, 다구간은 `/transport/d/{출발}/{YYYY-MM-DD}/{도착}/…/`.
+    웹 결과 화면 주소는 주변 공항을 `outboundaltsenabled`(출발)·`inboundaltsenabled`(도착), 아이 나이를 `childrenv2`(`|` 로 이은 값)로 담고,
+    다구간 주소에는 주변 공항·`rtn` 을 붙이지 않는다 (FlightsSearchControls·FlightsDayView 번들, 2026-12-12).
     """
     query: dict[str, str | int] = {
         'adultsv2': adults,
         'cabinclass': CABIN_CLASS_BY_LABEL[cabin].lower().replace('_', ''),
-        'childrenv2': '|'.join(str(age) for age in child_ages(children, infants)),
+        'childrenv2': '|'.join(str(age) for age in passenger_ages(children, infants, ages)),
     }
     trip_type = leg_trip_type(legs)
     if trip_type == '다구간':
@@ -152,6 +169,10 @@ def results_url(legs: list[SkyscannerLeg], *, adults: int, children: int, infant
     if trip_type == '왕복':
         path += f'/{legs[1].date.replace("-", "")[2:]}'
     query['rtn'] = 1 if trip_type == '왕복' else 0
+    if nearby_origin:
+        query['outboundaltsenabled'] = 'true'
+    if nearby_destination:
+        query['inboundaltsenabled'] = 'true'
     return f'{SITE_URL}/transport/flights{path}/?{urlencode(query)}'
 
 
@@ -238,3 +259,19 @@ def stopped_early(stopped: BaenggipyoError | None) -> str:
         return f"스카이스캐너가 검색 완료를 알리기 전에 요청 제한에 걸려({stopped.details['retry_after_seconds']}초 뒤 풀림) 멈춰"
     # 그 밖의 까닭은 다시 불러도 같은 PARSE_ERROR 뿐이다 (run_search)
     return STOP_PHRASE_BY_REASON[stopped.details['reason']]
+
+
+def find_dates_phrase(*, round_trip: bool, direct: bool, month: str | None) -> str:
+    """날짜 없는 지표 가격(`explore`·`deals`)을 본 뒤 날짜와 실제 가격을 확인할 명령 (`notes` 문구).
+
+    스카이스캐너 `calendar` 는 편도만 되고 직항만 볼 수 없어, 왕복이나 직항이면 그 기간 날짜로 `search flights` 하게 하고 직항이면 `--direct`
+    도 알린다. 편도일 때만 `calendar` 를 권하고, 달을 정해 본 가격이면 `calendar` 에 그 달을 함께 알린다 (주지 않으면 이번 달을 본다).
+    조사를 고르지 않게 옵션은 "옵션으로" 뒤에 둔다.
+    """
+    if round_trip or direct:
+        period = '그 달' if month is not None else '그 기간'
+        search = 'search flights 에 --direct 를 줘서' if direct else 'search flights 로'
+        why = 'calendar 는 편도만 됩니다' if round_trip else 'calendar 는 직항만 볼 수 없습니다'
+        return f'{period} 날짜로 {search} 실제 가격을 확인하세요 ({why})'
+    calendar = f'calendar 를 --month {month} 옵션으로 불러' if month is not None else 'calendar 로'
+    return f'{calendar} 그 가격의 날짜를 찾은 뒤 search flights 로 실제 가격을 확인하세요'

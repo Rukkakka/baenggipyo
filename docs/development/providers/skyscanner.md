@@ -17,6 +17,7 @@
 | `flight` | 같은 조건으로 다시 검색(POST + 폴링)해 항공권·여정·셀프 환승을 정한 뒤, 그 검색 세션으로 `POST /g/sonar/v3/itinerary/details` 1회 → 완료까지 `POST …/details/poll` 폴링으로 판매처 운임과 대표 가격을 받는다 ([판매처 가격](#판매처-가격-sonar-상세)). 한 번에 radar 2~5 + sonar 1~6회 | `flight` |
 | `calendar` | 공항 해석 2회 → `POST /g/search-intent/v1/pricecalendar` 1회 (편도 날짜별) | `airport` → `calendar` |
 | `explore` | 공항 해석 1회 → 검색 API 에 목적지 `everywhere`, `targetGeoLevel: city` 로 1회 (결과가 바로 완료) | `airport` → `explore` |
+| `deals` | 공항 해석 1회 → `POST /g/explore-pricing-service/v1alpha/suggested-destinations` 1회 ([평소보다 싼 도시](#평소보다-싼-도시-suggested-destinations)) | `airport` → `deals` |
 
 ## 소스 고유 구현
 
@@ -82,8 +83,13 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 
 - `POST /g/radar/api/v2/web-unified-search/` 본문:
   `{"cabinClass": "ECONOMY", "childAges": [], "adults": 1, "legs": [{"legOrigin": {"@type": "entity", "entityId": "…"}, "legDestination": {…},
-  "dates": {"@type": "date", "year": "2026", "month": "11", "day": "15"}}]}`. 왕복·다구간은 `legs` 를 늘린다. 근처 공항 포함은
-  `options.includeOriginNearbyAirports`·`includeDestinationNearbyAirports`.
+  "dates": {"@type": "date", "year": "2026", "month": "11", "day": "15"}}]}`. 왕복·다구간은 `legs` 를 늘린다.
+- **주변 공항 포함** (`--nearby-origin`·`--nearby-destination`)은 웹 검색 폼의 "주변 공항 추가" 체크박스(출발·도착 따로)다. 본문 `options.includeOriginNearbyAirports`·`includeDestinationNearbyAirports` 로 보내고, 웹처럼 켠 쪽만 `true` 로 보내고 끈 쪽은 키를 뺀다 (5512 조각의 검색 요청 만들기, 2026-12-12). 둘 다 끄면 `options` 를 보내지 않는다.
+  결과 화면 주소의 `outboundaltsenabled`(출발)·`inboundaltsenabled`(도착)도 같이 붙인다 (FlightsSearchControls·FlightsDayView 조각). 다구간 주소에는 이 매개변수가 없어 다구간은 받지 않는다 (구간 셋 이상은 CLI 사용법 오류, 둘인 다구간은 `INVALID_ARGUMENT`).
+  결과 `legs[].origin`·`destination`(`entityId`·`displayCode`)이 항공권의 실제 공항이다. 실측 (인천→나리타 2027-01-12 편도): 켜지 않으면 172~187건, 둘 다 켜면 482~487건, 출발 쪽만 켜면 281건. 가격순 앞 50건은 ICN→NRT 36, GMP→HND 7, ICN→HND 4, GMP→NRT 2, ICN→IBR 1건이었다.
+  직항·항공사·출발 시각대 조건과 정렬은 주변 공항 항공권에도 똑같이 건다. 도시로 검색해도 된다 (`서울 도쿄` + 둘 다 켬 357건). 검색한 공항과 공항이 다른 항공권이 보여 주는 결과에 있으면 `notes` 로 그 수를 알린다 (`_differs_from_search`. 검색한 쪽이 공항일 때만 견준다).
+  도시로 검색한 쪽은 그 도시의 공항 목록을 몰라 견줄 기준이 없어, 주변 공항을 켠 쪽을 도시로 검색했으면 "그 도시 밖의 공항이 올 수 있다" 는 안내를 따로 붙인다 (2026-12-12 리뷰: 서울→도쿄 + 주변 공항에 인천→이바라키가 왔고, 주변 공항을 끈 같은 검색 앞 50건에는 IBR 이 없었다). 검색한 공항과 다른 항공권 수를 알리는 안내가 이미 붙었으면 도시 쪽 안내 끝에 "journeys 의 공항 코드를 확인하세요" 가 다시 붙지 않는다.
+  다구간 + 주변 공항은 검색과 상세가 같은 검사(`_reject_nearby_multi_city`)로 막는다 (손으로 고친 ID 의 `n` 칸도 `INVALID_ARGUMENT`). `--child-age` 로 준 검색의 승객 수 오류는 `--child-age` 를 가리킨다 (2세 미만은 유아로 센다고 알린다).
 - 응답 `context.status` 가 `incomplete` 면 `context.sessionId` 로 `GET /g/radar/api/v2/web-unified-search/{sessionId}` 를 다시 부른다.
   사이트의 간격: 처음 4번 1초, 8번까지 2초, 12번까지 3초, 그 뒤 4초. 첫 요청 60초가 지나면 멈춘다. 실측: 성인 1명 편도는 첫 폴링(약 1초)에,
   성인 2명은 4번째(약 4초)에 `complete` (결과 184개, 마지막 응답 2.1MB).
@@ -106,7 +112,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
   - `pricingOptions[]`: 판매처마다 `agentIds`, `price.amount`, `price.updateStatus`(`current`), `items[].url`(예약 딥링크,
     `/transport_deeplink/4.0/KR/ko-KR/KRW/…`), `items[].bookingProposition`(`PBOOK`). 실측 항공권 184개 중 89개가 판매처 5곳 이상.
     `updateStatus` 는 판매 가능 판정에 쓰지 않는다. ICN→BKK 12/4 편도 운임 1,728개가 모두 `current` 였다 (2026-11-01).
-- 판매처 이름은 `itineraries.agents[]`(`id`, `name`, `isCarrier` = 항공사 직판 여부, `rating`)에 있다 (실측 49곳).
+- 판매처 이름은 `itineraries.agents[]`(`id`, `name`, `isCarrier` = 항공사 직판 여부, `rating`)에 있다 (실측 49곳). 후기가 없는 판매처는 `rating` 이 `0.0`·`feedbackCount` 가 `0` 으로 온다 (47곳 중 에어마카오·MIAT몽골항공·샤먼 항공, 2026-12-12). `flight` 의 `seller_rating` 은 이 값이 아니라 sonar 의 `agent.rating` 이다 ([판매처 가격](#판매처-가격-sonar-상세)).
 - 검색 결과의 `pricingOptions[]` 는 `search flights` 의 대표 가격·`seller_count` 에 쓴다. `flight` 의 판매처 운임은 이것이 아니라 [sonar 상세](#판매처-가격-sonar-상세)에서 받는다 (같은 때 봐도 값이 다르다).
 - 딥링크(`/transport_deeplink/4.0/KR/ko-KR/KRW/{판매처}/{승객}/{여정}/`)의 쿼리에 `fps_session_id`·`request_id`·`q_ids`·`pqid`·`client_id`·
   `q_datetime_utc`·`ticket_price` 등이 들어 있다 (2026-10-11). 모두 그 검색·견적을 가리키는 값이고 로그인·쿠키 값은 없다. 판매처로 넘어가는 원 사이트
@@ -129,12 +135,20 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 - **예약 링크**: `offers[].url` 은 sonar 가 준 `https://www.skyscanner.net/transport_deeplink/...` 절대 주소 그대로다 (radar 는 `.co.kr` 에 이은 상대 경로였다). 열면 판매처 예약 화면으로 간다 (2026-11-29 와이페이모어 예약 게이트웨이로 열림 확인).
 - **끝나지 않았을 때**: 판매처 가격 갱신이 상한에 멈춰도 가격 있는 운임을 받았으면 내고 '판매처가 더 있거나 가격이 바뀔 수 있습니다' 를 `notes` 로 알린다 (요청 제한이면 풀리는 때를 넣는다). 첫 상세 응답 뒤 폴링 요청이 실패하면(서버 오류 재시도 끝·전송 오류) '스카이스캐너 판매처 가격 갱신 요청이 실패해 멈춰, ...', 판매처 가격 응답에 `bookingSessionId` 가 한 번도 오지 않아 더 묻지 못하면 '스카이스캐너 판매처 가격 응답에 세션 ID 가 없어 갱신을 이어서 묻지 못하고 멈춰, ...' 를 알린다. 가격 있는 운임을 못 받았으면 notes 가 아니라 그 에러다 (세션 ID 없음은 `PARSE_ERROR`, `reason: SESSION_ID_MISSING`). 첫 상세 요청이 실패하면 에러다. radar 검색이 끝나기 전에 멈췄어도 항공권을 찾았으면 '판매처가 더 있을 수 있습니다' 안내는 내지 않는다. 판매처가 radar 가 아니라 sonar 에서 오기 때문이다.
 - **에러**: radar 가 요청 제한으로 멈췄는데 항공권을 아직 못 찾았거나 sonar 첫 요청이 요청 제한에 걸리면 `RATE_LIMITED` (radar 가 멈춰도 항공권을 찾았으면 sonar 를 묻고, 첫 요청은 요청 제한 훅이 최대 60초 기다려 슬롯을 잡는다). 가격 있는 운임을 못 받았을 때 `get_flight` 는 ① 멈춘 까닭이 있으면 그 에러(요청 제한 `RATE_LIMITED`, 세션 ID 없음 `PARSE_ERROR`(`SESSION_ID_MISSING`), 폴링 요청 실패(httpx 오류, `handle_errors` 가 코드를 붙임), null 이어짐 `SEARCH_INCOMPLETE`) ② 읽을 수 없는 운임이 하나라도 있으면 `PARSE_ERROR`(`PRICE_UNREADABLE`) ③ 완료 표시까지 끝났으면 `FARE_UNAVAILABLE`(`reason: NOT_IN_RESULTS`), 40초 상한이면 `SEARCH_INCOMPLETE` 순으로 고른다. `itinerary` 를 한 번도 받지 못한 채 `itinerary: null` 이 `SONAR_MISSING_RESPONSES`(3)번 이어지면(`pollingCompleted` 없이) 폴링을 멈추고 `UPSTREAM_ERROR`(`reason: SEARCH_INCOMPLETE`)다 (없는 ID 로 상세 1회 + 폴링 2회가 모두 `pollingCompleted: false`·`itinerary: null` 이었다, 2026-11-29. 운임이 빈 `itinerary` 라도 한 번 오면 그 뒤 null 은 세지 않는다). 이 갈래는 운임이 없어 늘 에러다 (`notes` 로 내는 갈래가 없다). 리뷰 수정 2026-11-29: null 이 이어진 경우는 radar 가 있다고 확인한 뒤라 매진으로 단정하지 않고 `SEARCH_INCOMPLETE` 로 낸다 (매진으로 내면 hint "이 항공권은 빼고 다시 찾으세요" 를 따라 아직 파는 항공권을 버릴 수 있다. 있는 항공권에서 null 이 먼저 오는 실례는 아직 없다). 리뷰 오탐 2026-11-29: 판매처 가격 조회가 완료 표시까지 끝났는데 가격 있는 운임이 없고 읽을 수 없는 운임도 없으면 `FARE_UNAVAILABLE` 이 맞다. 웹 상세 화면에도 보여 줄 판매처가 없다 (코드 자리에도 주석이 있다). 첫 응답이 이미 완료 표시이고 `itinerary` 가 null 이어도 서버가 끝났다고 한 것이라 같다.
+- **판매처 평점**: 판매처마다 `pricingItems[].agent.rating {value, count}`(평점 0~5, 후기 수)를 준다. `offers[].seller_rating`·`seller_review_count` 로 내고(두 키는 늘 있다), 평점이 없으면 둘 다 `null`, 후기 수가 0 이면 평점을 `null`·후기 수를 `0`(0점으로 읽히지 않게), 후기 수만 없으면 평점은 그대로·후기 수는 `null` 이다.
+  실측 (2026-12-12): Agoda 3.26 (2,630건), TeaFlight 4.0 (4,577건), Kiwi.com 2.49 (1,231건), Trip.com 4.88 (13,546건), 집에어 4.08 (53건), Booking.com 3.31, Gotogate 2.86. 후기 0 규칙의 근거는 radar 의 `agents[]` 에서 본 값이다 (위 [항공권 검색](#항공권-검색-web-unified-search)). 상세(sonar) 응답에서 후기 0 인 판매처는 아직 만나지 못했다.
+  웹 상세 패널 코드(조각 5980·FlightsBookingPanelAcorn)가 판매처의 `rating` 과 `feedback_count` 를 읽어 쓴다 (화면에 어떻게 그리는지는 보지 못했다). 조합 운임은 줄마다 그 줄 판매처의 평점이다.
+- **주변 공항 항공권의 구간 엔티티**: 주변 공항으로 찾은 항공권의 판매처 가격은 `searchRequestDetails.legs` 에 검색한 공항이 아니라 **그 항공권의 실제 출발·도착 공항 엔티티**를 보내야 온다. 실측 (2026-12-12): 인천→나리타 + 주변 공항으로 찾은 김포→하네다 항공권에 검색 공항(ICN·NRT)을 보내면 첫 응답은 200 이지만 폴링이 404 `Itinerary not found in state` 였고(웹이 보내는 `itineraryToken` 을 더해도 404), 실제 공항(GMP·HND)을 보내면 판매처 17곳이 왔다. 왕복(김포→하네다 / 하네다→김포)의 `flight` 도 열렸다 (판매처 16곳).
+  그래서 주변 공항을 켠 검색의 항공권만 radar 결과의 `legs[].origin.entityId`·`destination.entityId` 로 보낸다 (없으면 검색 구간 값, `_sonar_leg_entities`). 주변 공항을 끈 검색은 검색 구간의 엔티티를 그대로 보낸다 (도시로 검색한 항공권의 요청은 바뀌지 않았다). 도시로 검색하고 주변 공항을 켠 항공권도 같다: 서울→도쿄 + 주변 공항으로 찾은 인천→하네다 항공권은 ID 에 도시 엔티티(SELA·TYOA)가 있지만 항공권의 공항 엔티티를 보내 판매처 4곳이 왔다 (2026-12-12 리뷰 실측. 도시 엔티티를 보내야 하는 것 아니냐는 지적은 오탐).
+  `childAges` 도 `--child-age` 로 준 나이 그대로 보낸다 (같은 항공권: 15세 482,400원부터, 8세 449,900원부터, 성인 2명 482,400원부터).
 - **운임 조건은 내지 않는다**: sonar `pricingOptions[].fare` 의 `cabinBaggage`·`checkedBaggage`·`legBaggage`·`advanceChange`·`cancellation`·`seatPreReservation`·`upgradeEligibility` 가 5편 78개 운임 모두 비어 있었고 `brandNames` 는 늘 '일반석' 이었다 (트리니티·제주항공·아시아나·대한항공 인천→나리타, 루프트한자 인천→프랑크푸르트, 2026-11-27~29). radar 응답에는 이 칸이 없다. 그래서 `baggage_included` 는 늘 null 이다.
 
 ### 날짜별 최저가 달력
 
 - `POST /g/search-intent/v1/pricecalendar` 본문 `{"headers": {…}, "originRelevantFlightSkyId": "ICN", "destinationRelevantFlightSkyId": "NRT"}`.
   응답 `flights.days[]` 에 오늘부터 366일의 `day`, `price`(원), `group`(`low`·`medium`·`high`). `priceForReturnFlight` 는 편도 조회에서 `null`.
+  `group` 은 `days[].price_level`(`낮음`·`보통`·`높음`)로 낸다 (`PRICE_LEVEL_BY_GROUP`. 비었거나 모르는 값이면 `null`). 웹 날짜 선택 창(DatePicker 조각의 `CalendarDynamicLegend`)이 `{low: "PriceLow", medium: "PriceMid", high: "PriceHigh"}` 로 범례를 붙인다 (2026-12-12). 웹의 한국어 문구는 번역 파일에 있어 보지 못했고 낱말은 baenggipyo 가 정했다.
+  인천→나리타 2027-01 은 31일 중 `높음` 18, `보통` 13이었고 `낮음` 은 없었다. 무엇을 기준으로 매기는지는 모른다.
   왕복 달력을 받는 방법은 구현할 때 확인한다.
 - `POST /g/search-intent/v1/pricecalendar/month` 본문 `{"headers": {…}, "originId": <엔티티 ID>, "destinationId": <엔티티 ID>, "isDirect": false,
   "tripType": "TRIP_TYPE_ONEWAY" 또는 "TRIP_TYPE_RETURN"}` 은 달마다 최저가 하나(`flightPricesPerMonth[]`, `priceCategory`)를 준다.
@@ -160,6 +174,26 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 - 가격은 달력처럼 지표 가격(indicative)이다. 성인 1명(요청 `adults` 기본값 1) 기준이고 `--round-trip` 이면 왕복 합계다. 2026-11-06 서울 출발 12월
   도시 100곳에서 왕복이 편도의 1.48~3.1배(중간값 1.94배)였다.
 
+### 평소보다 싼 도시 (`suggested-destinations`)
+
+`deals` 의 요청이다. 웹 첫 화면의 "더 저렴한 항공권" 카드(HomepageDealsRail 조각)가 쓰는 API 이고 로그인 없이 호출된다.
+
+- `POST /g/explore-pricing-service/v1alpha/suggested-destinations` (Action id `explore_pricing_service_suggested_destinations_v1alpha`, 메서드 `run_request_explore_pricing_service_suggested_destinations_v1alpha`).
+  본문 `{origin: {travelEntityId}, departureDate: {year, month, day: 0}, returnDate: {같은 연·월, day: 0}(왕복만), options: {direct}, limit, localisation: {locale, market, currency}}`. 헤더는 따로 붙이지 않는다 (웹이 `headers: {}`).
+  웹이 로그인·최근 검색에서 채우는 `preferenceLocations` 는 보내지 않는다.
+- 응답 `destinations[] {destination {entityId, name, iataCode}, countryName, indicativePrice {currencyCode, amount(글자 "319509"), unit: UNIT_WHOLE}, usualPrice {…}, vibes[] {tagId: "tag_food"}}`.
+  `indicativePrice` 가 그 달의 지표 가격(추정가), `usualPrice` 가 스카이스캐너가 주는 평소 가격이다. `vibes` 는 `tag_` 를 뗀 태그 이름(`food`·`beach`·`nightlife`·`hiking_walking`·`city_break`·`ski`·`family` 등)으로 낸다. 응답에 태그 칸이 없으면(모름) `null`, 태그가 없으면 `[]` 이고, `tag_` 를 뗀 뒤 빈 글자가 되는 태그는 뺀다.
+- **스카이스캐너가 고른 도시만 온다.** 웹은 `limit: 6` 고정이다. 서울 2027-01 왕복에 6곳을 청하면 도쿄·후쿠오카·다낭·나트랑·제주가 왔는데, 50곳을 청해 받은 34곳 가운데 싼 다섯은 제주·부산·칭다오·상하이·다카마쓰였다 (2026-12-12). 그래서 "가장 싼 도시" 라고 쓰지 않고 `notes` 로 알린다.
+  `--limit` 은 청하는 수이고 받는 수는 그보다 적을 수 있다 (6 → 4~5곳, 인천 편도 `--direct` 30 → 21곳, 50 → 34곳). 최대 50 은 이 실측이다 (`DEALS_MAX_LIMIT`).
+- 웹은 지표 가격이 있는 도시만 금액 오름차순으로 세우고, `usualPrice − indicativePrice > 0` 일 때만 "평소보다 ₩N 더 저렴" 문구를 붙인다. baenggipyo 도 같게 세우고 차이를 `cheaper_than_usual_per_adult_krw` 로 낸다 (`SkyscannerDeal`, 평소보다 쌀 때만 키). 왕복이면 `returnDate` 를 가는 달과 같게, 편도면 뺀다.
+- 금액은 `UNIT_WHOLE` 원 글자를 올리지 않고 읽어(`_read_price`) 싼 순과 평소 가격과의 차이를 가르고, 출력할 때만 올린다. 웹이 그렇게 한다: HomepageDealsRail 조각의 `K` 가 `up(금액, false)` 로 읽고 Bootstrap 조각의 `up` 은 둘째 인자가 false 면 `Number(amount)` 를 그대로 돌려주며, 정렬(`e.amount - t.amount`)과 `usual − indicative > 0` 이 모두 그 값이다 (2026-12-12 리뷰. 실측 금액은 모두 정수 글자라 소수 금액은 응답에 값을 바꿔 넣어 태운 갈래다).
+  가격 없음(0 이하·빈 값)과 읽을 수 없음(KRW 가 아니거나 단위가 다름)을 가르고, 지표 가격이 없는 도시와 읽을 수 없는 도시는 빼고 각각 `notes` 로 알린다. 낼 도시가 없는데 읽을 수 없는 도시가 있으면 `PARSE_ERROR`(`reason: PRICE_UNREADABLE`)다.
+  빈 결과 안내는 도시를 주지 않은 것과 도시는 줬지만 모두 지표 가격이 없는 것을 가르고, `--direct` 면 직항 때문일 수 있다고 알린다. 도시·나라 이름과 코드의 빈 글자는 `null` 로 낸다 (이 세 갈래도 실제 응답에서는 보지 못했고 값을 바꿔 넣어 태웠다).
+- **지표 가격은 그 달 최저가가 아니다.** 2026-12-12 서울 2027-01 왕복을 같은 때 `explore --round-trip` 과 견주니 같은 도시 31곳 중 26곳은 같고 5곳이 달랐다 (가오슝 254,372 / 250,463, 홍콩 272,700 / 271,197, 푸꿕 298,904 / 300,292, 다낭 308,383 / 305,003, 호치민시티 325,035 / 310,903. 앞이 `deals`). 그래서 출력 필드는 `min_price_per_adult_krw` 가 아니라 `indicative_price_per_adult_krw` 다 (사용자 결정 2026-12-12).
+  `deals` 는 기본이 왕복이고 `explore` 는 기본이 편도라 안내·hint 는 왕복이면 `explore` 에 `--round-trip` 을, 직항이면 `--direct` 도 주라고 알린다. `explore` 는 `--month` 를 주지 않으면 언제든(약 1년)이라 같은 달 `--month` 도 늘 알린다 (2026-12-12 리뷰: 달 없이 안내대로 부르니 서울 왕복 제주가 1월 54,196원이 아니라 44,402원으로 나왔다). 스카이스캐너 `calendar` 는 편도만 되고 `--direct` 가 없어 고른 도시의 날짜 확인도 왕복·직항이면 `calendar` 대신 그 달 날짜로 `search flights`(직항이면 `--direct` 를 줘서)를 권하고, 편도일 때만 `calendar`(같은 달 `--month`)로 날짜를 찾게 한다. 이 날짜 확인 문구는 `explore` 와 같은 함수(`service/common.py` `find_dates_phrase`)로 만든다. `explore --direct` 도 같은 까닭으로 `calendar` 를 권하지 않는다 (2026-12-12 리뷰: 인천 편도 2027-01 에서 직항보다 경유가 싼 도시가 45곳, 타이베이 직항 149,602원·경유 130,701원). 이 안내는 출력 규약의 추정가 안내 하나로 도시가 있으면 한 줄이다 (추정가·날짜 확인·고른 도시만·`--limit`·explore 문구를 이어 쓴다. 도시가 없으면 이유 줄 하나만 나온다). `--limit` 이 이미 상한(50)이면 "늘리면 더 온다" 는 말을 붙이지 않는다.
+- 실측 (2026-12-12 서울 2027-01 왕복 기본): 제주 54,597원 / 평소 63,466원, 다낭 291,100 / 368,792, 도쿄 319,522 / 327,624, 나트랑 319,895 / 420,251. 인천 편도 `--direct --limit 30` 은 21곳이었다. 국내 도시(제주)도 오고 공항 출발(ICN)과 도시 출발(SEL·청주 CJJ) 모두 된다.
+- 매일 API 감시의 `skyscanner-international` 묶음이 `평소보다 싼 도시 인천 출발` 로 부른다 (`scripts/monitor/api_check.py`).
+
 ### 구현 메모 (2026-10-11 실측)
 
 - **장소**: 자동완성 후보에서 `PlaceId == CityId` 면 도시, `PlaceId == CountryId` 면 나라(쓰지 않음), 나머지는 공항이다. 도시 코드는 `IataCode`(SEL),
@@ -178,12 +212,14 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 - **도시로 검색**하면 그 도시 공항이 모두 나온다. 인천↔도쿄(`TYO`, 엔티티 27542089) 왕복 2,813건에 나리타·하네다가 섞여 왔다 (가는 편 도착·오는 편 출발이
   NRT·NRT 2,175, HND·NRT 342, NRT·HND 260, HND·HND 36, 2026-10-12). 가격순 앞 50건은 모두 나리타였다.
 - **날짜별 달력**은 스카이 ID 를 받는다. 도시를 IATA(`SEL`)로 주면 500 `Application error processing RPC`, `SELA` 는 200 이다.
-- **소아·유아**: 나이로 받으므로 소아 8세, 유아 1세로 보낸다 (`CHILD_AGE`, `INFANT_AGE`).
+- **소아·유아**: 나이로 받으므로 `--child-age` 를 주면 그 나이(0~17) 그대로 `childAges` 로 보내고, 주지 않으면 소아 8세, 유아 1세로 보낸다 (`CHILD_AGE`, `INFANT_AGE`, `passenger_ages`). 2세 미만은 유아로 세고, 나이로 센 소아·유아 수가 `children`·`infants` 와 다르면 `SkyscannerFlightConditions` 검증이 거절한다. 웹 폼은 아이마다 0~17세 나이를 고르게 하고 본문 `childAges` 와 주소 `childrenv2`(나이를 `|` 로 이음)에 그대로 넣는다 (FlightsSearchControls 조각, 2026-12-12). 왜 필요한가는 [웹과 다른 점](#웹과-다른-점).
 - **항공권 ID**: 스카이스캐너 항공권 ID 는 장소·시각·항공사로 만든 값이라 다시 검색해도 같다. 왕복·다구간은 여정 ID 를 `|` 로 잇는다 (김포↔광주 왕복 244건
   모두). 따옴표 없이 셸에 넣으면 파이프가 되므로 baenggipyo ID 에는 `_` 로 바꿔 담고 `parse_flight_id` 가 되돌린다 (예전 `|` ID 도 받는다). 여정 하나의
   판매 항공사가 여럿이면 항공사 코드를 `,` 로 잇는다 (`…--31347,-32514-1-…`, ICN→LHR 편도 202건 중 79건, 부산↔후쿠오카 왕복 999건 중 229건). 쉼표는
   셸에서 그대로라 바꾸지 않고 `FLIGHT_ID_PATTERN` 이 받는다 (2026-10-11). `flight_id()` 는
-  검색 조건(엔티티 ID·스카이 ID·날짜·승객·좌석)을 함께 담고, `flight` 는 매번 같은 조건으로 다시 검색해 그 ID 를 찾는다. 1시간 지난 `sessionId` 도
+  검색 조건(엔티티 ID·스카이 ID·날짜·승객·좌석, 아이 나이, 주변 공항)을 함께 담고, `flight` 는 매번 같은 조건으로 다시 검색해 그 ID 를 찾는다. 형식은
+  `<좌석>-<성인><소아><유아>-[a<나이를 . 로 이은 값>-][n<출발 0|1><도착 0|1>-]<구간>[_<구간>…]~<항공권 ID>` 이다 (`a` 칸은 `--child-age` 를 준 검색에만, `n` 칸은 주변 공항을 켠 검색에만 있다.
+  예: `Y-110-a15-95673659.ICN.128668889.NRT.20270112~…`, `Y-111-a15.1-…`, `Y-100-n11-…`(둘 다), `Y-100-n10-…`(출발만)). 두 칸이 없는 ID 는 전과 같아 전에 받은 ID 도 열린다. ID 를 고쳐 나이가 17 을 넘거나 소아·유아 수와 맞지 않으면 `INVALID_ARGUMENT` 다. 1시간 지난 `sessionId` 도
   결과를 줬지만 세션 ID 가 200자쯤이라 ID 에 넣지 않았다.
 - **어디든지 왕복**은 두 번째 구간(`everywhere` → 출발지, 같은 달)을 넣으면 된다. 도시 결과에 `parentLocation`(나라)이 빠지면 `country` 는 null.
   `type: City` 만 쓰고 광고(`ADVERT`)와 나라 항목(관광청 광고 등)은 뺀다.
@@ -220,7 +256,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 
 ## 웹과 다른 점
 
-[웹 화면과의 대응](../provider-conventions.md#웹-화면과의-대응) 원칙에 따라, 웹과 다른 점과 그래도 사실이 어긋나지 않는 까닭을 적는다 (확인한 날짜는 2026-11-27 웹 대조).
+[웹 화면과의 대응](../provider-conventions.md#웹-화면과의-대응) 원칙에 따라, 웹과 다른 점과 그래도 사실이 어긋나지 않는 까닭을 적는다 (항목에 날짜가 없으면 2026-11-27 웹 대조).
 
 - **`flight` 판매처 가격 갱신 시간 상한**: 웹은 판매처 가격 폴링이 끝날 때까지 기다리지만 baenggipyo 는 첫 응답 뒤 40초(`SONAR_POLL_SECONDS`)에서 멈추고 받은 데까지 낸다. 40초 상한에 멈췄으면 같은 sonar 응답의 값이라 사실은 어긋나지 않고, `notes` 로 판매처가 더 있거나 가격이 바뀔 수 있다고 알린다 (2026-11-29, 상세 1 + 폴링 4회에 끝났다). 또 `itinerary` 를 한 번도 받지 못한 채 `itinerary: null` 이 세 번 이어지면 멈추고 매진이 아니라 확인 못 함(`SEARCH_INCOMPLETE`)으로 낸다 (없는 ID 로 부르면 서버가 완료 표시 없이 null 만 이어 줬고 웹도 그 항공권의 판매처를 보여 줄 수 없다. 웹에 없는 매진 판정을 만들지 않고 모른다고 알려 사실이 어긋나지 않는다, 2026-11-29). 이 갈래는 운임이 없어 `notes` 없이 에러로만 낸다. 폴링에서 뒤 응답이 `itinerary: null` 이거나 판매처 운임 목록이 비어 와도 앞에서 받은 판매처 운임을 버리지 않고 낸다 (웹이 뒤 응답이 비었을 때 어떻게 보이는지는 확인하지 않았다. 낸 운임은 같은 sonar 세션에서 이미 받은 값이라 사실은 어긋나지 않는다). 뒤 응답이 그렇게 이어지면 완료 표시가 오거나 상한까지 묻고, 상한이면 받은 운임을 내며 판매처가 더 있거나 가격이 바뀔 수 있다고 `notes` 로 알린다. 한계: 뒤 응답의 운임 목록이 비지 않았으면 그 운임이 모두 가격 없음이어도 뒤 응답을 쓴다 (같은 판매처 목록에 대한 서버의 새 판단으로 본다). "가격 확인 중" 안내는 낸 운임이 들어 있던 응답의 갱신 상태로 센다. 실측: 2026-11-29 있는 항공권 1건은 첫 sonar 응답부터 `itinerary` 와 운임 11개가 왔고 null 은 없었다 (한 건뿐이라 있는 항공권도 처음에 null 이 올 수 있는지는 아직 모른다).
 - **`flight` 의 radar 재검색**: 웹 상세 화면은 검색 결과에서 항공권을 눌러 열지만 baenggipyo 는 항공권 ID 로 같은 조건의 radar 검색을 다시 돌려 여정·셀프 환승을 정한다. 웹도 검색 결과에서 같은 radar 응답으로 여정을 보여 주고 그 검색 세션으로 sonar 를 부르므로 같은 값이다. 판매처 운임·대표 가격은 sonar 값이라 `search flights`(radar)와 다를 수 있고 `flight` 가 웹 상세와 같다 (2026-11-29).
@@ -230,6 +266,13 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 - **다구간 `--sort 출발시각`**: 웹 다구간에는 출발시각 정렬이 없다 (번들 모듈 75247). 사용자가 고른 정렬이고 첫 구간 출발(출력 값) 기준이라 된다.
 - **검색할 수 없는 자동완성 후보**: 웹은 `GENERAL_SEARCH_V2` 항목의 안쪽 `AirportInformation` 이 없거나 `GeoId` 가 비어도 화면에서 지우지 않지만(4076 청크 모듈 88788 `_E`, 그 뒤 거르는 곳 없음) 그 후보는 고르면 검색할 수 없다. baenggipyo 는 엔티티 ID 가 없는 일반 후보와 같은 기준으로 뺀다. 바깥 장소 이름만 비면 웹처럼 안쪽 공항을 남기고 `near: null` 이다 (2026-11-28).
 - **근처 공항 `near`·`distance_km`**: 응답의 `AirportInformation.Distance` 를 소수 한 자리로 반올림한 값이다 (출력 보강). 웹은 같은 값을 정수로 반올림해 '청주 (CJJ) — 서울에서 105 km' 로 보여 주므로 같은 자동완성 응답의 값이라 사실이 어긋나지 않는다. 나라 후보 빼기는 그대로이고, 근처 공항은 이름 해석에서 제외한다.
+- **소아·유아 나이 고정**: `--children`·`--infants` 는 소아 8세·유아 1세로 보낸다 (웹 폼은 아이마다 나이를 고른다). 웹에서도 고를 수 있는 나이라 낸 가격은 그 나이로 웹에서 보는 값이다. 정확한 나이는 `--child-age` 로 준다. 실측 (2026-12-12 인천→나리타 2027-01-12): 성인 1 + 15세 아이와 성인 2명은 같은 항공권 168건 중 94건만 가격이 같고 나머지는 아이 쪽이 몇 천 원 쌌고, 8세로 넣은 값과는 168건이 모두 달랐다 (8세 쪽이 더 쌈).
+  즉 12~17세 아이를 `--adults` 에 넣으면 조금 비싸게, `--children` 에 넣으면 8세 요금으로 싸게 나온다. `--child-age 15` 가 웹과 같은 값이다.
+- **`deals` 의 `--limit`·숫자 차이** (2026-12-12): 웹은 6곳만 청하고 차이를 문구("평소보다 ₩N 더 저렴")로 보인다. baenggipyo 는 `--limit` 으로 더 청할 수 있고(같은 API 로 한 번에 더 받기) 차이를 숫자(`cheaper_than_usual_per_adult_krw`)로 낸다. 세우는 순서(지표 가격 오름차순)와 문구를 붙이는 조건(평소보다 쌀 때만)은 웹과 같다. 분위기 태그는 웹의 번역문 대신 태그 이름을 낸다.
+- **주변 공항으로 찾은 항공권의 sonar 구간** (2026-12-12): 주변 공항을 켠 검색의 항공권은 sonar 요청에 검색 공항이 아니라 그 항공권의 실제 공항 엔티티를 보낸다 ([판매처 가격](#판매처-가격-sonar-상세)의 실측). 웹이 그 요청에 무엇을 보내는지는 화면을 보지 못해 확인하지 못했고, 실제 공항 엔티티를 보내야 판매처가 온다는 것은 실측이다.
+- **판매처 평점의 후기 0** (2026-12-12): 후기 수가 0 이면 평점을 `null` 로 낸다 (검색 응답의 `agents[]` 에서는 후기 0 인 판매처의 평점이 0.0 으로 왔다. 상세 응답에서는 후기 0 인 판매처를 아직 보지 못했다). 웹이 후기 없는 판매처를 어떻게 그리는지는 보지 못했다.
+- **가격 등급 낱말** (2026-12-12): 웹 범례의 한국어 문구는 보지 못해 `낮음`·`보통`·`높음` 은 baenggipyo 가 정한 낱말이다. 등급 자체는 응답 값 그대로다.
+- **확인하지 못한 것** (2026-12-12): 웹 radar 본문은 늘 `options.includePricingOptions: true` 를, 웹 sonar 본문은 `itineraryToken`(radar 결과의 `token`)을 보낸다 (조각 5512·5980). baenggipyo 는 둘 다 보내지 않는다. 결과 차이는 재지 않았다 (2026-11-27·12-01 대조에서는 결과가 웹과 같았다).
 
 ## Action id 목록
 
@@ -244,6 +287,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 | `POST /g/sonar/v3/itinerary/details/poll` | `sonar_itinerary_details_poll_v3` (같은 경로에 `/poll` 이 붙은 폴링) |
 | `POST /g/search-intent/v1/pricecalendar` | `search_intent_pricecalendar_v1` |
 | `POST /g/search-intent/v1/pricecalendar/month` | `search_intent_pricecalendar_month_v1` (월별 최저가. 명령에서 쓰지 않아 구현하지 않았다) |
+| `POST /g/explore-pricing-service/v1alpha/suggested-destinations` | `explore_pricing_service_suggested_destinations_v1alpha` (`deals`) |
 
 ## 원본 금액 단위
 
@@ -294,5 +338,5 @@ timeout·연결 오류·원격 프로토콜 오류(`RETRYABLE_TRANSPORT_ERRORS`)
 ## API 변경 시 점검
 
 번들 경로가 시장마다 다를 수 있으니(`www.skyscanner.co.kr` 홈 = `banana`) 홈 HTML 의 `runtime-main.*.js` 청크 표부터 본다. 브라우저로 홈을 열었을 때 `_px3` 가 생기는지 → 자동완성·검색의 웹 헤더(`X-Skyscanner-*`·`PageType` 등)
-→ 검색 본문 `legs` 모양 → 폴링 상태값 → `pricingOptions`·`agents` → 달력 본문의 `headers` 객체 → `flight` 의 sonar(`Grpc-Metadata-x-Skyscanner-*` 헤더 → 본문 `userPreferences`·`searchSessionId` → 응답 `pollingCompleted`·`bookingSessionId`·`itinerary` → `pricingOptions[].price` 의 `amount`·`unit`(`UNIT_CENTI`)·`currencyCode`) 순으로 확인한다.
+→ 검색 본문 `legs`·`childAges`·`options`(주변 공항) 모양 → 폴링 상태값 → `pricingOptions`·`agents`(`rating`) → 달력 본문의 `headers` 객체와 응답 `group` → `suggested-destinations`(`destinations[]`·`indicativePrice`·`usualPrice`·`vibes`) → `flight` 의 sonar(`Grpc-Metadata-x-Skyscanner-*` 헤더 → 본문 `userPreferences`·`searchSessionId` → 응답 `pollingCompleted`·`bookingSessionId`·`itinerary` → `pricingOptions[].price` 의 `amount`·`unit`(`UNIT_CENTI`)·`currencyCode`, `pricingItems[].agent.rating`) 순으로 확인한다.
 금액 형식이 바뀌면 `PARSE_ERROR`(`PRICE_UNREADABLE`)로 감시가 고장으로 잡지만, sonar 가 늘 null 만 주면 `SEARCH_INCOMPLETE` 라 `api-blocked` 로만 드러나니 `flight` 묶음이 사흘 확인 못 함이면 sonar 부터 본다.

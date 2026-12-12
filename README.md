@@ -36,7 +36,7 @@ Claude Code 에 "11월 20일 인천에서 오사카 가는 편도 항공권 중 
 
 ## 기능
 
-`<소스>` 는 `naver` 또는 `skyscanner` 다. 두 소스가 같은 명령·같은 출력 형식을 쓴다 (`price-history` 만 네이버에만 있다).
+`<소스>` 는 `naver` 또는 `skyscanner` 다. 두 소스가 같은 명령·같은 출력 형식을 쓴다 (`price-history` 는 네이버에만, `deals` 는 스카이스캐너에만 있다).
 
 | 명령 | 하는 일 |
 | --- | --- |
@@ -46,6 +46,7 @@ Claude Code 에 "11월 20일 인천에서 오사카 가는 편도 항공권 중 
 | `<소스> calendar <출발> <도착> --month` | 한 달의 날짜별 최저가 (추정가) |
 | `<소스> explore <출발> --month` | 목적지 미정: 어디가 싼지 (추정가) |
 | `naver price-history <출발> <도착> --depart` | 같은 일정의 지난 60일 가격 변동 (네이버 국제선만. 날짜는 검색한 날이고 지금 살 수 있는 가격이 아님, [설명](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#6-price-history--가격-변동)) |
+| `skyscanner deals <출발> --month` | 스카이스캐너가 고른 도시의 그 달 지표 가격과 평소 가격 (스카이스캐너만. 가장 싼 도시 목록이 아니고 추정가, [설명](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#6-deals--평소보다-싼-도시)) |
 | `limits` · `guide` | 요청 제한 상태 · LLM 사용 가이드 (네트워크 요청 없음) |
 
 - **로그인·API 키·설정 파일이 없다.** 로그인하지 않은 사람이 사이트에서 볼 수 있는 정보만 조회한다 ([원칙](https://github.com/Rukkakka/baenggipyo#원칙-로그인-없는-기능만))

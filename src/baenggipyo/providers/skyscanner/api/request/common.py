@@ -72,6 +72,19 @@ class SkyscannerSearchLegModel(RequestModel):
     ]
 
 
+class SkyscannerRadarOptionsModel(RequestModel):
+    """검색 옵션. 웹 검색 폼의 "주변 공항 추가" 체크박스(출발·도착 따로)다. 켠 쪽만 true 로 보내고 끈 쪽은 키를 뺀다 (웹 FlightsDayView 번들)."""
+
+    include_origin_nearby_airports: Annotated[
+        bool | None,
+        Field(description='출발지 주변 공항도 함께 찾을지. 웹은 켰을 때만 true 로 보내고 끄면 키를 뺀다', alias='includeOriginNearbyAirports')
+    ] = None
+    include_destination_nearby_airports: Annotated[
+        bool | None,
+        Field(description='도착지 주변 공항도 함께 찾을지. 웹은 켰을 때만 true 로 보내고 끄면 키를 뺀다', alias='includeDestinationNearbyAirports')
+    ] = None
+
+
 class SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel(RequestModel):
     """`POST /g/radar/api/v2/web-unified-search/` 본문 (사이트 FlightsDayView 번들과 같은 모양)."""
 
@@ -81,7 +94,7 @@ class SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel(RequestModel):
     ] = 'ECONOMY'
     child_ages: Annotated[
         list[int],
-        Field(description='소아·유아 나이 (유아는 0~1)', alias='childAges')
+        Field(description='아이마다의 나이 0~17 (유아는 0~1)', alias='childAges')
     ] = []
     adults: Annotated[
         int,
@@ -91,6 +104,10 @@ class SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel(RequestModel):
         list[SkyscannerSearchLegModel],
         Field(min_length=1, description='구간 (편도 1, 왕복 2, 다구간 여럿)')
     ]
+    options: Annotated[
+        SkyscannerRadarOptionsModel | None,
+        Field(description='검색 옵션. 주변 공항을 켰을 때만 보낸다')
+    ] = None
     target_geo_level: Annotated[
         Literal['city'] | None,
         Field(description='어디든지 결과 단위. city 면 도시, 없으면 나라', alias='targetGeoLevel')

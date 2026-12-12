@@ -22,6 +22,19 @@ class SkyscannerSonarPriceModel(ResponseModel):
     ] = None
 
 
+class SkyscannerSonarAgentRatingModel(ResponseModel):
+    """판매처 평점. 웹 상세 패널이 판매처마다 평점·후기 수를 보여 준다."""
+
+    value: Annotated[
+        float | None,
+        Field(description='평점 (0~5)')
+    ] = None
+    count: Annotated[
+        int | None,
+        Field(description='후기 수')
+    ] = None
+
+
 class SkyscannerSonarAgentModel(ResponseModel):
     """판매처."""
 
@@ -36,6 +49,10 @@ class SkyscannerSonarAgentModel(ResponseModel):
     carrier: Annotated[
         bool | None,
         Field(description='항공사 직판인지')
+    ] = None
+    rating: Annotated[
+        SkyscannerSonarAgentRatingModel | None,
+        Field(description='판매처 평점. 2026-12-12 실측 `{"value": 2.49, "count": 1231}`')
     ] = None
 
 

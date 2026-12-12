@@ -43,6 +43,9 @@ from baenggipyo.providers.skyscanner.api.request.common import (
     SkyscannerRadarWebUnifiedSearchPollV2RequestParameterModel,
     SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel,
 )
+from baenggipyo.providers.skyscanner.api.request.deals import (
+    SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaRequestPayloadModel,
+)
 from baenggipyo.providers.skyscanner.api.request.flight import (
     SkyscannerSonarItineraryDetailsPollV3RequestPayloadModel,
     SkyscannerSonarItineraryDetailsV3RequestPayloadModel,
@@ -56,6 +59,9 @@ from baenggipyo.providers.skyscanner.api.response.calendar import (
 from baenggipyo.providers.skyscanner.api.response.common import (
     SkyscannerRadarWebUnifiedSearchPollV2ResponseModel,
     SkyscannerRadarWebUnifiedSearchV2ResponseModel,
+)
+from baenggipyo.providers.skyscanner.api.response.deals import (
+    SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaResponseModel,
 )
 from baenggipyo.providers.skyscanner.api.response.flight import (
     SkyscannerSonarItineraryDetailsPollV3ResponseModel,
@@ -95,12 +101,12 @@ class SkyscannerClient(BaseHTTPClient):
     """스카이스캐너 (skyscanner.co.kr) 웹 비공식 API 클라이언트.
 
     공식 파트너 API 는 API 키가 필요해 쓰지 않고, 웹 페이지가 로그인 없이 부르는 `/g/` 아래 엔드포인트를 쓴다:
-    자동완성, `radar` 검색(POST 후 `sessionId` 로 GET 폴링), `search-intent` 달력, `sonar` 항공권 상세(판매처 운임, POST 후 `bookingSessionId` 로 POST 폴링).
+    자동완성, `radar` 검색(POST 후 `sessionId` 로 GET 폴링), `search-intent` 달력, `explore-pricing-service` 평소보다 싼 도시, `sonar` 항공권 상세(판매처 운임, POST 후 `bookingSessionId` 로 POST 폴링).
 
     action id 는 `/g/` 를 버린 경로 세그먼트를 snake_case 로 잇고 버전을 끝으로 옮긴다
     (`/g/radar/api/v2/web-unified-search/` → `radar_web_unified_search_v2`, `api` 세그먼트는 버린다). 같은 경로의 폴링 GET 은
     `radar_web_unified_search_poll_v2` 로 구분한다. sonar 는 `/g/sonar/v3/itinerary/details` → `sonar_itinerary_details_v3`, 폴링은 `/poll` 을 붙여
-    `sonar_itinerary_details_poll_v3` 다.
+    `sonar_itinerary_details_poll_v3` 다. `/g/explore-pricing-service/v1alpha/suggested-destinations` 는 `explore_pricing_service_suggested_destinations_v1alpha` 다.
 
     검색 API 는 시장·로캘·통화를 `X-Skyscanner-Market`·`-Locale`·`-Currency` 헤더로 받는다 (KR·ko-KR·KRW).
     사이트에 PerimeterX 봇 차단이 있다. 차단은 403 + `{"reason": "blocked", "redirect_to": "/sttc/px/captcha-v2/…"}` 로 온다
@@ -131,6 +137,7 @@ class SkyscannerClient(BaseHTTPClient):
     radar_web_unified_search_v2_endpoint: ClassVar[str] = '/g/radar/api/v2/web-unified-search/'
     radar_web_unified_search_poll_v2_endpoint: ClassVar[str] = '/g/radar/api/v2/web-unified-search/{session_id}'
     search_intent_pricecalendar_v1_endpoint: ClassVar[str] = '/g/search-intent/v1/pricecalendar'
+    explore_pricing_service_suggested_destinations_v1alpha_endpoint: ClassVar[str] = '/g/explore-pricing-service/v1alpha/suggested-destinations'
     sonar_itinerary_details_v3_endpoint: ClassVar[str] = '/g/sonar/v3/itinerary/details'
     sonar_itinerary_details_poll_v3_endpoint: ClassVar[str] = '/g/sonar/v3/itinerary/details/poll'
 
@@ -452,6 +459,44 @@ class SkyscannerClient(BaseHTTPClient):
         )
         raise_for_status(response=response)
         return SkyscannerSearchIntentPricecalendarV1ResponseModel.model_validate_json(response.content)
+
+    @skyscanner_retry
+    def run_request_explore_pricing_service_suggested_destinations_v1alpha(
+        self,
+        payload: SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaRequestPayloadModel
+    ) -> SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaResponseModel:
+        """Get cities cheaper than usual (the web home 'cheaper flights' cards) via `POST /g/explore-pricing-service/v1alpha/suggested-destinations`.
+
+        Same retry behaviour as `run_request_autosuggest_search_search_flight_v1` (조회 전용이라 POST 라도 재시도한다). 헤더는 붙이지 않는다 (웹이 `headers: {}` 로 보낸다).
+        도시마다 그 달의 지표 가격(`indicativePrice`)과 평소 가격(`usualPrice`)을 준다. 지표 가격은 추정가이고 지금 살 수 있는 가격이 아니다.
+        왕복은 `returnDate` 를 가는 달과 같은 연·월로 보내고, 편도는 뺀다. 금액은 `{currencyCode, amount: '319509', unit: 'UNIT_WHOLE'}` 로
+        `amount` 가 글자이고 원 단위다. 도시는 가격순이 아니라 스카이스캐너가 고른 순서로 온다 (2026-12-12 로그인 없이 200).
+
+        Args:
+            payload: 출발지 엔티티 ID, 가는 달(왕복이면 오는 달), 직항 여부, 받을 도시 수.
+
+        Returns:
+            SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaResponseModel: 도시별 지표 가격·평소 가격·분위기 태그.
+        """
+        response = self._client.post(
+            url=self.explore_pricing_service_suggested_destinations_v1alpha_endpoint,
+            json=payload.model_dump(by_alias=True, exclude_none=True)
+        )
+        raise_for_status(response=response)
+        return SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaResponseModel.model_validate_json(response.content)
+
+    @skyscanner_retry
+    async def arun_request_explore_pricing_service_suggested_destinations_v1alpha(
+        self,
+        payload: SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaRequestPayloadModel
+    ) -> SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaResponseModel:
+        """Async variant of `run_request_explore_pricing_service_suggested_destinations_v1alpha`."""
+        response = await self._async_client.post(
+            url=self.explore_pricing_service_suggested_destinations_v1alpha_endpoint,
+            json=payload.model_dump(by_alias=True, exclude_none=True)
+        )
+        raise_for_status(response=response)
+        return SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaResponseModel.model_validate_json(response.content)
 
     @skyscanner_retry
     def run_request_sonar_itinerary_details_v3(
