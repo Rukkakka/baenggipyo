@@ -97,7 +97,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   결과 맨 앞 `notes` 에 붙이고, 없으면 키를 뺀다.
 - "가격은 조회 시점 기준, 예약은 원 사이트에서" 처럼 늘 같은 안내는 결과에 붙이지 않고 최상위 `--help` 와 `docs/llm.md` 에 둔다. 0.3 까지는
   모든 항공권·가격 결과 맨 앞에 `notice` 키로 붙였는데, 결과마다 같은 82자가 에이전트 대화에 쌓여 0.4.0 에서 뺐다.
-- 예외는 가격의 뜻을 알리는 안내 하나다. `calendar`·`explore` 가격은 실시간이 아닌 추정가라 결과마다 짧게 하나만 붙인다 (각 소스
+- 예외는 가격의 뜻을 알리는 안내 하나다. `calendar`·`explore`(스카이스캐너 `deals` 도) 가격은 실시간이 아닌 추정가라 결과마다 짧게 하나만 붙인다 (각 소스
   `ESTIMATE_NOTE`, 스카이스캐너 `explore` 는 날짜가 없다는 것까지 한 문장). 가이드를 읽지 않은 에이전트가 추정가를 실제 가격처럼 말하면
   사용자가 잘못 안다. 출력 모양으로 드러나는 것(`null` 인 필드)이나 잘못 쓰면 에러·hint 로 바로 알리는 것(`sky_code` 를 검색에 넣기)은
   안내로 되풀이하지 않는다.
@@ -156,7 +156,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 
 모델은 `core/flight.py` 에 있고 필드 의미는 각 필드의 `description` 이 기준이다. 모두 `FlightModel` 을 상속해
 `not_applicable_fields()` 로 해당 없는 키를 뺀다. 소스에만 있는 필드는 소스 서브클래스에 둔다 (네이버 `NaverItinerary` 의
-`card_discount_*`·`regular_*`(할인이 없으면 키 없음, 할인가를 썼는데 정가를 모르면 `null`)·`tags`(웹 배지, 있을 때만 키), `NaverOffer` 의 `payment_condition`·`ad`·`overseas_seller`(국제선 `flight` 만 키가 있고 판매처 유형을 모르면 `null`)·`korean_website`·`korean_cs`(해외업체일 때만 키, 해외업체인데 네이버가 값을 주지 않으면 `null`), 스카이스캐너 `SkyscannerItinerary` 의 `self_transfer`, `SkyscannerDestination` 의 `sky_code`).
+`card_discount_*`·`regular_*`(할인이 없으면 키 없음, 할인가를 썼는데 정가를 모르면 `null`)·`tags`(웹 배지, 있을 때만 키), `NaverOffer` 의 `payment_condition`·`ad`·`overseas_seller`(국제선 `flight` 만 키가 있고 판매처 유형을 모르면 `null`)·`korean_website`·`korean_cs`(해외업체일 때만 키, 해외업체인데 네이버가 값을 주지 않으면 `null`), 스카이스캐너 `SkyscannerItinerary` 의 `self_transfer`, `SkyscannerOffer` 의 `seller_rating`·`seller_review_count`(`flight` 에 늘 있다. 평점을 주지 않으면 둘 다 `null`, 후기 수가 0 이면 평점 `null`·후기 수 `0`), `SkyscannerDestination` 의 `sky_code`).
 
 | 모델 | 쓰는 명령 | 필드 | 키를 빼는 경우 |
 | --- | --- | --- | --- |
@@ -167,7 +167,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 | `Journey` | (항공권 안) | `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`(경유 대기 포함), `stops`, `stopover_airports`, `segments` | — (네이버는 `stops`·`stopover_airports` 에 갈아타지 않고 내렸다 뜨는 경유도 넣는다. 구간의 `technical_stops` 와 같은 값이다. 스카이스캐너는 서버가 준 경유 횟수와 구간 도착 공항 그대로다) |
 | `Itinerary` | `search flights` | `source`, `id`, `url`, `trip_type`, `cabin`, `journeys`, `total_price_krw`, `price_per_adult_krw`, `seller_count`, `cheapest_seller`, `baggage_included` | — |
 | `Offer` | `flight` 의 `offers[]` | `seller`, `seller_type`, `total_price_krw`, `price_per_adult_krw`, `fare_name`, `baggage_included`, `url` | `--offer-urls` 로 링크를 뺀 운임의 `url` |
-| `CalendarDay` | `calendar` 의 `days[]`·`cheapest_days[]` | `date`, `return_date`, `min_price_per_adult_krw`, `airline_codes`, `stops` | 편도의 `return_date`. 소스가 채울 때만 `airline_codes`·`stops` 키가 있다 (네이버. 스카이스캐너는 채우지 않아 키가 없다. 소스가 값을 비워 주면 `null`) |
+| `CalendarDay` | `calendar` 의 `days[]`·`cheapest_days[]` | `date`, `return_date`, `min_price_per_adult_krw`, `airline_codes`, `stops`, `price_level` | 편도의 `return_date`. 소스가 채울 때만 `airline_codes`·`stops`(네이버)·`price_level`(`낮음`·`보통`·`높음`, 스카이스캐너) 키가 있다 (다른 소스는 채우지 않아 키가 없다. 소스가 값을 비워 주면 `null`) |
 | `Destination` | `explore` 의 `destinations[]` | `code`, `city`, `country`, `country_code`, `min_price_per_adult_krw`, `direct`, `departure_date`, `return_date`, `stops`, `origin_airport`, `airline_codes`, `duration_minutes` | 편도의 `return_date`. 소스가 채울 때만 `stops`·`origin_airport`·`airline_codes`·`duration_minutes` 키가 있다 (네이버. 스카이스캐너는 채우지 않아 키가 없다) |
 
 - **대표 가격**(`total_price_krw`, `price_per_adult_krw`)은 결제수단 조건이 없는 운임의 최저가다. 특정 카드·결제수단으로만 받는 가격은 대표 가격으로
@@ -177,7 +177,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 - 1인 가격 필드는 모두 이름에 `per_adult` 를 붙인다 (`price_per_adult_krw`, `min_price_per_adult_krw`, 네이버 `card_discount_price_per_adult_krw`).
   0.6 까지 뒤의 둘은 `min_price_krw`·`card_discount_price_krw` 라 에이전트가 1인 가격인지 총액인지 알 수 없었다.
 - `CalendarDay`·`Destination` 의 가격은 추정가라 `notes` 로 알린다. `calendar`·`explore` 명령은 승객 수를 받지 않고 성인 1명 가격(왕복이면 왕복 합계)을
-  낸다. 네이버 달력·어디든지와 스카이스캐너 달력은 요청에 승객 항목이 없고, 스카이스캐너 어디든지는 요청에 성인 1명(`adults` 기본값)을 보낸다. 승객 수
+  낸다. 네이버 달력·어디든지와 스카이스캐너 달력·`deals` 는 요청에 승객 항목이 없고, 스카이스캐너 어디든지는 요청에 성인 1명(`adults` 기본값)을 보낸다. 승객 수
   옵션을 더하면 이 이름도 다시 정한다.
   - `docs/llm.md` 가 에이전트에게 성인 수를 곱한 값을 말하게 하는 것은 출력에 총액을 만들어 넣는 것이 아니라 대화용 어림값이다. 위의 "나눗셈으로
     만들지 않는다" 는 출력 필드 규칙이고, 가이드는 같은 가격 좌석이 모자라 더 비쌀 수 있다는 단서를 함께 말하고 실제 총액은 `search flights --adults N`
@@ -186,10 +186,10 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   섞어 읽혔다 (네이버 국제선 상세는 판매처 21곳에 운임 114개). 운임 수가 다르면 `notes` 에 둘을 함께 쓴다.
 - 달력 결과는 `days`(네이버 `--depart` 는 오는 날 순, `--anytime` 은 싼 순, 그 밖에는 날짜 순) 위에 `cheapest_days`(싼 순 3일, 같은 값이면 이른 날 먼저. `core.flight.cheapest_days`)를 준다. 에이전트가 수십 개 값에서
   최저가를 직접 고르다 틀리기 쉽다. `CalendarDay` 에 날마다의 `direct` 는 두지 않고, 네이버는 `--direct` 로 찾았는지를
-  결과 맨 위 `direct` 로 한 번 낸다. 네이버는 날마다 `stops`·`airline_codes` 를 주고 스카이스캐너는 주지 않는다.
+  결과 맨 위 `direct` 로 한 번 낸다. 네이버는 날마다 `stops`·`airline_codes` 를 주고 스카이스캐너는 주지 않는다 (스카이스캐너는 날마다 `price_level` 을 주고 네이버는 주지 않는다).
 - 명령 결과를 감싸는 모델(`NaverFlightSearchResult` 등)은 각 service 모듈에 있고, `notes` 는 `Field(exclude=True)` 로 두어 `emit(..., notes=...)` 로 낸다.
   두 소스가 똑같은 모양으로 내는 `search airports` 결과(`AirportSearchResult`)와 `search flights` 의 `search`(`SearchSummary`)는 `core/flight.py` 에 하나만
-  두고, 소스에만 있는 필드는 서브클래스로 붙인다 (스카이스캐너 `search.total_count`).
+  두고, 소스에만 있는 필드는 서브클래스로 붙인다 (스카이스캐너 `search.total_count`, `--child-age` 를 준 검색에만 `search.child_ages`, 주변 공항을 켠 쪽에만 `search.nearby_origin`·`search.nearby_destination`).
 
 ### 내보내지 않는 정보
 

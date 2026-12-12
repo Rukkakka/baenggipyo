@@ -127,7 +127,9 @@
    `providers/naver/service/price_graph.py` `--direct` 도 같다 (직항 비행편이 없는 노선도 빈 응답인데 "검색한 사람이 적으면" 만 알렸다, 2026-12-11 리뷰).
    언제: `notes`·`hint`·에러 message 를 바꾸거나 한 명령에 옵션을 더한 diff, `core/`·`cli/` 공용 모듈이 모든 명령에 붙이는 hint.
 2. **예시 이름과 권하는 명령.** hint 의 예시·명령을 그대로 넣으면 그 명령이 받는가 (공항 코드를 받지 않는 옵션에 코드, 여전히 모호한 예시,
-   필수 옵션을 빼라는 안내). 확인: 예시를 그 명령의 인자 검사에 넣어 따라간다. 언제: hint·notes·에러 message 에 `baenggipyo ` 명령이나 예시
+   필수 옵션을 빼라는 안내). 확인: 예시를 그 명령의 인자 검사에 넣어 따라간다.
+   다른 명령을 권할 때 그 명령이 이 결과의 조건(달·왕복·직항 등)을 받는지, 받으면 그 옵션을 함께 알리는지 본다. 권하는 명령이 그 옵션을 주지 않으면 다른 기본값(언제든·이번 달)으로 찾는 때도 그렇다. 예: providers/skyscanner/service/deals.py `_explore_phrase`·`service/common.py` `find_dates_phrase` (그때 왕복 `deals` 에 편도만 되는 `calendar` 를 권했고, `--direct` 로 물은 결과에 `--direct` 없이 `explore` 를 권했다. 한 달을 본 `deals` 가 `--month` 없이 `explore` 를 권해 언제든의 가격과 견주게 했고, `explore --direct` 가 직항 거르기 없는 `calendar` 를 권했다, 2026-12-12 리뷰).
+   언제: hint·notes·에러 message 에 `baenggipyo ` 명령이나 예시
    이름이 든 `+` 줄, 여러 명령이 함께 쓰는 hint 를 새 명령이 부르게 한 diff.
 3. **한 결과 안 안내끼리.** "전부입니다" 와 "더 있을 수 있다", 같은 안내 여러 번, '편'·'건' 섞임이 함께 나오지 않는가. 같은 목록을 안내마다 다른
    이름으로 부르지도 않는가. 확인: 여러 갈래가 함께 참이 되는 입력을 찾는다. 언제: 한 결과에 안내를 붙이는 갈래가 둘 이상인 함수를 바꾼 diff.
