@@ -244,6 +244,10 @@ class SkyscannerItineraryModel(ResponseModel):
         bool | None,
         Field(description='직접 갈아타는(셀프 환승) 항공권인지', alias='isSelfTransfer')
     ] = None
+    score: Annotated[
+        float | None,
+        Field(description='스카이스캐너가 매긴 추천 점수. 웹 추천순(기본 정렬)의 1차 기준. 클수록 앞')
+    ] = None
 
 
 class SkyscannerAgentModel(ResponseModel):

@@ -27,6 +27,7 @@ from baenggipyo.providers.skyscanner.service.airport import (
 from baenggipyo.providers.skyscanner.service.common import (
     SkyscannerLeg,
     SkyscannerPlace,
+    results_url,
 )
 from baenggipyo.providers.skyscanner.service.explore import explore
 from baenggipyo.providers.skyscanner.service.flight import (
@@ -78,6 +79,20 @@ def test_alliance_filter_drops_itinerary_with_any_unaligned_seller_carrier() -> 
     ids = frozenset({-31998})
     assert _matches(itinerary(-31998, -31998), conditions, multi_city=False, alliance_ids=ids)
     assert not _matches(itinerary(-31998, 0), conditions, multi_city=False, alliance_ids=ids)
+
+
+def test_results_url_sort_and_prefer_directs() -> None:
+    def place(code: str, entity_id: str) -> SkyscannerPlace:
+        return SkyscannerPlace(code=code, type='airport', sky_id=code, entity_id=entity_id)
+
+    icn, nrt = place('ICN', '1'), place('NRT', '2')
+    common = {'adults': 1, 'children': 0, 'infants': 0, 'cabin': '일반석', 'ages': None, 'nearby_origin': False, 'nearby_destination': False}
+    multi = [SkyscannerLeg(origin=icn, destination=nrt, date='2027-01-12'), SkyscannerLeg(origin=nrt, destination=icn, date='2027-01-15'),
+             SkyscannerLeg(origin=icn, destination=nrt, date='2027-01-20')]
+    assert 'sortby' not in results_url(multi, sort='출발시각', **common)
+    round_trip = multi[:2]
+    url = results_url(round_trip, sort='오는편출발시각', prefer_directs=True, **common)
+    assert 'preferdirects=true' in url and url.endswith('sortby=departure_inbound_asc')
 
 
 # --- 공항 해석 ---

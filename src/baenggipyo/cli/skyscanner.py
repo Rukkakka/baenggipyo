@@ -27,7 +27,6 @@ from baenggipyo.cli.options import (
     PrettyOption,
     ReturnOption,
     ReturnTimeOption,
-    SortOption,
 )
 from baenggipyo.cli.output import (
     MAX_DURATION_MAX_HOURS,
@@ -95,6 +94,10 @@ ChildAgeOption = Annotated[
 NearbyOriginOption = Annotated[
     bool,
     typer.Option('--nearby-origin', help='출발지 주변 공항도 함께 찾는다 (스카이스캐너 웹의 "주변 공항 추가". 예: 인천이면 김포도). 편도·왕복만')
+]
+SkyscannerSortOption = Annotated[
+    str,
+    typer.Option('--sort', help='정렬: 가격(price), 추천(best, 스카이스캐너 웹의 기본 순서), 출발시각(departure), 소요시간(duration), 오는편출발시각(return_departure, 왕복만)')
 ]
 StopsOption = Annotated[
     list[str] | None,
@@ -194,7 +197,7 @@ def search_flights_command(
     exclude_layover: ExcludeLayoverOption = None,
     depart_time: DepartTimeOption = None,
     return_time: ReturnTimeOption = None,
-    sort: SortOption = '가격',
+    sort: SkyscannerSortOption = '가격',
     limit: Annotated[
         int,
         typer.Option('--limit', min=1, max=MAX_LIMIT, help='돌려줄 항공권 수')
@@ -205,6 +208,7 @@ def search_flights_command(
     """편도·왕복·다구간 항공권, 국내선 포함 (요청: 공항 해석 입력마다 1회 + 검색 1회 + 폴링, 보통 10~25초).
 
     가격은 모든 승객 합계다 (성인 1명이면 1인 요금과 같다). 직항·경유 횟수·소요시간·항공사·동맹·경유 공항 제외·출발 시각대 조건과 정렬은 받은 결과에서 baenggipyo 가 한다 (스카이스캐너 웹 결과 화면의 필터·정렬과 같은 기준).
+    기본 정렬은 가격순이다 (웹 기본 순서는 --sort 추천).
     스카이스캐너는 성인 8명까지다 (웹과 같다).
     --child-age 를 주지 않으면 소아는 8세, 유아는 1세로 찾는다. 주변 공항(--nearby-origin·--nearby-destination)을 켜면 journeys 의 공항이 입력과 다를 수 있다.
 
@@ -239,6 +243,8 @@ def search_flights_command(
     stop_counts = parse_stop_counts(stops, direct=direct)
     max_duration_minutes = parse_max_duration_minutes(max_duration)
     sort_by = one_of(sort, FLIGHT_SORTS, '--sort', SORT_ALIASES)
+    if sort_by == '오는편출발시각' and len(raw_legs) != 2:
+        raise typer.BadParameter('오는 편 정렬은 왕복에만 씁니다', param_hint='--sort')
     with handle_errors(SOURCE), SkyscannerClient() as client:
         conditions = SkyscannerFlightConditions(
             adults=adults,

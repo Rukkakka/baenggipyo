@@ -93,8 +93,8 @@ from typing import (
 )
 
 
-SkyscannerFlightSort = Literal['가격', '출발시각', '소요시간']
-FLIGHT_SORTS: tuple[SkyscannerFlightSort, ...] = ('가격', '출발시각', '소요시간')
+SkyscannerFlightSort = Literal['가격', '추천', '출발시각', '소요시간', '오는편출발시각']
+FLIGHT_SORTS: tuple[SkyscannerFlightSort, ...] = ('가격', '추천', '출발시각', '소요시간', '오는편출발시각')
 SkyscannerAlliance = Literal['스카이팀', '스타얼라이언스', '원월드']
 ALLIANCES: tuple[SkyscannerAlliance, ...] = ('스카이팀', '스타얼라이언스', '원월드')
 # 응답의 `itineraries.alliances[].name` 을 이름 열쇠(소문자·영문자만)로 바꾼 값과 견주어 동맹 ID 를 찾는다 ("Star Alliance" → `staralliance`)
@@ -271,6 +271,10 @@ class SkyscannerSearchSummary(SearchSummary):
     total_count: Annotated[
         int,
         Field(description='스카이스캐너가 준 항공권 수 (조건을 걸기 전)')
+    ]
+    sort: Annotated[
+        SkyscannerFlightSort,
+        Field(description='결과 순서')
     ]
     stop_counts: Annotated[
         list[int],
@@ -482,8 +486,11 @@ def _cheapest_option(result: SkyscannerItineraryModel) -> SkyscannerPricingOptio
     return next((option for option in result.pricing_options if option.pricing_option_id == option_id), None)
 
 
-def _search_url(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions) -> str:
-    """검색 조건의 사이트 결과 페이지 주소. `search.url` 과 항공권 `url` 이 같은 값이다."""
+def _search_url(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions, sort: SkyscannerFlightSort | None = None) -> str:
+    """검색 조건의 사이트 결과 페이지 주소. `search.url` 과 항공권 `url` 이 같은 값이다.
+
+    `sort` 를 주면 웹도 같은 순서로 열고, 직항만(`--direct`·`--stops 0`)이면 웹이 경유 필터를 직항만 켠 채로 연다.
+    """
     return results_url(
         legs,
         adults=conditions.adults,
@@ -493,14 +500,16 @@ def _search_url(legs: list[SkyscannerLeg], conditions: SkyscannerFlightCondition
         ages=conditions.child_ages,
         nearby_origin=conditions.nearby_origin,
         nearby_destination=conditions.nearby_destination,
+        sort=sort,
+        prefer_directs=conditions.direct or set(conditions.stop_counts) == {0},
     )
 
 
-def _shared_fields(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions) -> dict[str, object]:
+def _shared_fields(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions, sort: SkyscannerFlightSort | None = None) -> dict[str, object]:
     """검색 조건만으로 정해져 결과의 모든 항공권이 같은 값인 키. 검색마다 한 번 만든다."""
     return {
         'source': 'skyscanner',
-        'url': _search_url(legs, conditions),
+        'url': _search_url(legs, conditions, sort),
         'trip_type': leg_trip_type(legs),
         'cabin': conditions.cabin,
     }
@@ -663,6 +672,8 @@ def _sort_key(sort: SkyscannerFlightSort, result: SkyscannerItineraryModel) -> t
     웹은 같은 값일 때 2·3차 기준으로 순서를 정한다 (웹 번들 2963 청크 모듈 36545 의 lodash sortBy, 2026-11-28 다시 확인: 가격 키는 반올림하지 않은 원래 값).
     가격순은 [가격, 소요시간, 가는 편 출발], 소요시간순은 [소요시간, 가격, 가는 편 출발],
     출발시각순은 [가는 편 출발, 가격, 소요시간] 이고, 값이 없으면 그 기준에서 맨 뒤다 (웹은 Infinity).
+    추천순(웹 기본 순서)은 [추천 점수가 큰 순, 가격, 소요시간, 가는 편 출발] 이고 점수가 없으면 맨 뒤다 (웹 2316 청크 모듈 36545, 2026-12-12 다시 확인).
+    오는편출발시각순은 [마지막 구간 출발, 가격, 소요시간] 이고 왕복에만 쓴다 (웹 정렬 메뉴도 왕복에만 있다).
     다구간의 출발시각순은 웹에 없지만 사용자가 고른 정렬이라 첫 구간 출발 기준으로 허용한다.
     """
     # 웹 가격 키는 대표 가격(price.raw)이 아니라 첫 판매처 운임 금액이다 (모듈 77332 `wn`, 없으면 Infinity). 실측 172건은 둘이 모두 같았지만
@@ -675,6 +686,12 @@ def _sort_key(sort: SkyscannerFlightSort, result: SkyscannerItineraryModel) -> t
     price_key = (price is None, price if price is not None else 0.0)
     duration_key = (duration is None, duration or 0)
     departure_key = (departure is None, departure or '')
+    if sort == '추천':
+        score_key = (result.score is None, -(result.score or 0.0))
+        return score_key, price_key, duration_key, departure_key
+    if sort == '오는편출발시각':
+        returning = _local_minute(result.legs[-1].departure) if result.legs else None
+        return (returning is None, returning or ''), price_key, duration_key
     if sort == '출발시각':
         return departure_key, price_key, duration_key
     if sort == '소요시간':
@@ -762,9 +779,12 @@ def search_flights(
 
     스카이스캐너는 폴링이 끝난 결과를 한 번에 주고 직항·경유 횟수·소요시간·항공사·동맹·경유 공항 제외·출발 시각대 조건을 받지 않는다. 그래서 받은 결과에서
     조건을 거르고(스카이스캐너 웹 결과 화면의 필터와 같은 기준), 정한 순서로 세운 뒤 자른다 (서버 필터 없는 대체 조회).
+    기본 정렬은 가격순이다 (웹 기본 순서는 `추천`).
     """
     conditions = conditions or SkyscannerFlightConditions()
     _reject_nearby_multi_city(legs, conditions, '--nearby-origin·--nearby-destination 을 빼거나 편도·왕복으로 찾으세요')
+    if sort == '오는편출발시각' and leg_trip_type(legs) != '왕복':
+        raise BaenggipyoError(code='INVALID_ARGUMENT', message='오는 편 정렬은 왕복에만 씁니다', hint='--sort 를 바꾸거나 --return 으로 왕복을 찾으세요')
     # 엔티티 ID 는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다 (flight 는 ID 에서 만들어 입력 오류가 맞으니 감싸지 않는다)
     with built_from_response('스카이스캐너 항공권 검색'):
         payload = _search_payload(legs, conditions)
@@ -829,6 +849,7 @@ def search_flights(
         infants=conditions.infants,
         direct=conditions.direct,
         total_count=len(found),
+        sort=sort,
         stop_counts=conditions.stop_counts,
         max_duration_minutes=conditions.max_duration_minutes,
         alliances=conditions.alliances,
@@ -837,9 +858,9 @@ def search_flights(
         child_ages=conditions.child_ages,
         nearby_origin=conditions.nearby_origin,
         nearby_destination=conditions.nearby_destination,
-        url=_search_url(legs, conditions),
+        url=_search_url(legs, conditions, sort),
     )
-    shared = _shared_fields(legs, conditions)
+    shared = _shared_fields(legs, conditions, sort)
     shown = [
         SkyscannerItinerary.model_validate(_itinerary_fields(result, agents, legs=legs, conditions=conditions, shared=shared))
         for result in matched[:limit]
