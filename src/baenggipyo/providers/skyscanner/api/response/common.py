@@ -360,6 +360,19 @@ class SkyscannerFlightQuotesModel(ResponseModel):
     ] = None
 
 
+class SkyscannerContinentModel(ResponseModel):
+    """어디든지 도시의 대륙 (2026-12-12 실측: AS 아시아·EU 유럽·NA 북아메리카·SA 남아메리카·OC 오세아니아·AF 아프리카)."""
+
+    code: Annotated[
+        str | None,
+        Field(description='대륙 코드 (AS·EU·NA·SA·OC·AF)')
+    ] = None
+    name: Annotated[
+        str | None,
+        Field(description='대륙 이름 (예: 아시아)')
+    ] = None
+
+
 class SkyscannerLocationModel(ResponseModel):
     id: Annotated[
         str | None,
@@ -380,6 +393,10 @@ class SkyscannerLocationModel(ResponseModel):
     parent_location: Annotated[
         'SkyscannerLocationModel | None',
         Field(description='상위 위치 (도시의 나라). 어디든지 결과는 2026-10-20 실측 늘 null 이고 content.parentLocation 에 온다', alias='parentLocation')
+    ] = None
+    continent: Annotated[
+        SkyscannerContinentModel | None,
+        Field(description='대륙 (어디든지 도시. 웹의 대륙 필터가 이 코드로 거른다)')
     ] = None
 
 
@@ -411,6 +428,27 @@ class SkyscannerEverywhereResultModel(ResponseModel):
     ] = None
 
 
+class SkyscannerEverywhereBucketModel(ResponseModel):
+    """어디든지 묶음. `category` 가 `VIBES` 인 묶음이 테마이고, `result_ids` 의 `location-<숫자>` 가 그 테마에 드는 도시의 위치 ID 다."""
+
+    id: Annotated[
+        str | None,
+        Field(description='묶음 ID (예: BEACH, CHEAPEST_FLIGHTS)')
+    ] = None
+    label: Annotated[
+        str | None,
+        Field(description='묶음 이름 (예: 해변)')
+    ] = None
+    category: Annotated[
+        str | None,
+        Field(description='묶음 종류 (NON_CATEGORIZED, VIBES)')
+    ] = None
+    result_ids: Annotated[
+        list[str] | None,
+        Field(description='묶음에 드는 결과 ID (location-<위치 ID>)', alias='resultIds')
+    ] = None
+
+
 class SkyscannerEverywhereDestinationModel(ResponseModel):
     context: Annotated[
         SkyscannerSearchContextModel | None,
@@ -420,6 +458,10 @@ class SkyscannerEverywhereDestinationModel(ResponseModel):
         list[SkyscannerEverywhereResultModel],
         Field(description='목적지·광고')
     ] = []
+    buckets: Annotated[
+        list[SkyscannerEverywhereBucketModel] | None,
+        Field(description='묶음 (최저가·테마). 2026-12-12 실측 VIBES 묶음 여섯이 온다')
+    ] = None
 
 
 class SkyscannerRadarWebUnifiedSearchV2ResponseModel(ResponseModel):
