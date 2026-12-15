@@ -195,7 +195,7 @@ class SkyscannerOffer(Offer):
 
     seller_rating: Annotated[
         float | None,
-        Field(description='스카이스캐너가 주는 판매처 평점 (0~5). 모르면 null')
+        Field(description='스카이스캐너가 주는 판매처 평점 (0~5). 평점이나 후기 수가 없으면(0 포함) null (웹은 "평점이 충분하지 않음" 으로 보여 준다)')
     ] = None
     seller_review_count: Annotated[
         int | None,
@@ -735,38 +735,21 @@ def _sonar_stopped_note(stopped: BaenggipyoError | httpx.HTTPError | None) -> st
     return '스카이스캐너 판매처 가격 갱신 요청이 실패해 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다'
 
 
-def _sonar_leg_entities(
-    legs: list[SkyscannerLeg],
-    conditions: SkyscannerFlightConditions,
-    result: SkyscannerItineraryModel,
-) -> list[tuple[str, str]]:
-    """sonar 요청 구간마다 (출발 엔티티 ID, 도착 엔티티 ID).
-
-    주변 공항을 켠 검색에서는 찾은 항공권이 검색한 공항이 아니라 주변 공항(예: 검색 ICN→NRT 의 GMP→HND)일 수 있다. 검색한 공항을 보내면 sonar 가
-    404(`Itinerary not found in state`)를 주므로 그 항공권의 실제 공항 엔티티를 보낸다 (2026-12-12 실측). 항공권에 공항 엔티티가 없는 구간은 검색 구간 값이다.
-    주변 공항이 꺼져 있으면 도시로 검색한 항공권도 지금처럼 검색 구간의 엔티티를 그대로 보낸다.
-    """
-    # 리뷰 오탐 (2026-12-12): 도시로 검색해도(서울→도쿄 + 주변 공항) 항공권의 공항 엔티티(인천·하네다)를
-    # 보내면 판매처가 온다 (실측 4곳)
-    nearby = conditions.nearby_origin or conditions.nearby_destination
-    entities = []
-    for index, leg in enumerate(legs):
-        origin, destination = leg.origin.entity_id, leg.destination.entity_id
-        if nearby and index < len(result.legs):
-            actual = result.legs[index]
-            origin = (actual.origin.entity_id if actual.origin else None) or origin
-            destination = (actual.destination.entity_id if actual.destination else None) or destination
-        entities.append((origin, destination))
-    return entities
-
-
 def _sonar_payload(
     legs: list[SkyscannerLeg],
     conditions: SkyscannerFlightConditions,
     itinerary_id: str,
     session_id: str | None,
-    result: SkyscannerItineraryModel,
 ) -> SkyscannerSonarItineraryDetailsV3RequestPayloadModel:
+    """sonar 상세 요청 본문. 구간은 웹처럼 검색한 구간의 엔티티로 보낸다.
+
+    주변 공항을 켠 검색에서는 찾은 항공권이 검색한 공항이 아니라 주변 공항(예: 검색 ICN→NRT 의 GMP→HND)일 수 있다. 웹 상세 패널은 그래도 검색 구간의
+    엔티티를 보내고 구간마다 검색의 주변 공항 켬 여부(`addAlternativeOrigins`·`addAlternativeDestinations`)를 붙인다 (5980 조각의 구간 변환 `c` 와 셀렉터 `es`,
+    2026-12-12). 이 두 표시 없이 검색 공항만 보내면 폴링이 404(`Itinerary not found in state`)였고, 표시를 붙이면 판매처가 왔다
+    (2026-12-12·13 실측: 편도 양쪽 켬 17곳, 왕복 16곳, 도시 검색 17곳, 출발 쪽만 켬 12곳. 항공권의 실제 공항 엔티티를 보내도 같은 판매처·가격이 왔다).
+    주변 공항을 끈 검색은 두 표시를 보내지 않아 지금까지의 요청과 같다.
+    """
+    nearby = conditions.nearby_origin or conditions.nearby_destination
     return SkyscannerSonarItineraryDetailsV3RequestPayloadModel(
         itinerary_id=itinerary_id,
         search_session_id=session_id or None,
@@ -776,11 +759,13 @@ def _sonar_payload(
             cabin_class=CABIN_CLASS_BY_LABEL[conditions.cabin],
             legs=[
                 SkyscannerSonarLegModel(
-                    origin_entity_id=origin_entity_id,
-                    destination_entity_id=destination_entity_id,
+                    origin_entity_id=leg.origin.entity_id,
+                    add_alternative_origins=conditions.nearby_origin if nearby else None,
+                    destination_entity_id=leg.destination.entity_id,
+                    add_alternative_destinations=conditions.nearby_destination if nearby else None,
                     date=SkyscannerSonarDateModel(year=int(leg.date[:4]), month=int(leg.date[5:7]), day=int(leg.date[8:])),
                 )
-                for leg, (origin_entity_id, destination_entity_id) in zip(legs, _sonar_leg_entities(legs, conditions, result))
+                for leg in legs
             ],
         ),
     )
@@ -797,7 +782,6 @@ def _run_sonar(
     conditions: SkyscannerFlightConditions,
     itinerary_id: str,
     session_id: str | None,
-    result: SkyscannerItineraryModel,
     value: str,
 ) -> tuple[SkyscannerSonarItineraryDetailsV3ResponseModel, bool, BaenggipyoError | httpx.HTTPError | None]:
     """항공권의 판매처 운임을 웹 상세 화면처럼 받는다 (상세 1회 + 완료 표시가 올 때까지 폴링).
@@ -811,7 +795,6 @@ def _run_sonar(
     (`itinerary` 를 한 번이라도 받았으면 항공권은 있으니 뒤의 null 은 세지 않고 완료 표시나 시간 상한까지 계속 묻는다).
 
     Args:
-        result: 검색에서 찾은 그 항공권 (주변 공항을 켠 검색이면 요청 구간을 이 항공권의 실제 공항으로 보낸다, `_sonar_leg_entities`).
         value: 사용자가 넣은 항공권 ID (에러 문구에 쓴다. `itinerary_id` 는 내부 ID 라 쓰지 않는다).
 
     Returns:
@@ -820,7 +803,7 @@ def _run_sonar(
     """
     # 앞 응답의 값(세션 ID)으로 만드는 요청이라 검증 실패는 입력 오류(INVALID_ARGUMENT)가 아니다
     with built_from_response('스카이스캐너 판매처 가격 조회'):
-        payload = _sonar_payload(legs, conditions, itinerary_id, session_id, result)
+        payload = _sonar_payload(legs, conditions, itinerary_id, session_id)
     response = client.run_request_sonar_itinerary_details_v3(payload)
     # 리뷰 수정 (2026-11-29): 뒤 응답이 null·빈 운임이어도 받은 운임을 버리지 않는다 (review-checklist correctness-1). 완료 여부·멈춘 까닭은 마지막 응답·상황으로 정한다
     # 운임 목록이 비지 않은 새 응답은 그 운임이 모두 가격 없음이어도 이긴다 (같은 판매처 목록에 대한 서버의 새 판단으로 본다. 가격 있음 판정은 `_sonar_offers` 한 곳에만 둔다)
@@ -897,7 +880,8 @@ def _sonar_offers(
     """
     def offer(item: SkyscannerSonarPricingItemModel, total: int, fare_name: str | None = None) -> SkyscannerOffer:
         agent = item.agent
-        # 후기가 없으면(count 0) 평점 0.0 은 뜻이 없어 null 로 낸다 (0점으로 읽히지 않게)
+        # 웹은 평점과 후기 수가 모두 있을 때만(`!!rating && !!feedback_count`) 별점을 그리고, 아니면 "평점이 충분하지 않음" 을 쓴다
+        # (4552 조각 `gt`·1403 조각 `b`·2316 조각 모듈 10618, 2026-12-12). 그래서 평점이 0·없음이거나 후기 수가 0·없음이면 평점을 null 로 낸다
         rating = agent.rating if agent else None
         return SkyscannerOffer(
             seller=agent.name if agent else None,
@@ -906,7 +890,7 @@ def _sonar_offers(
             price_per_adult_krw=_per_adult(total, conditions),
             fare_name=fare_name,
             url=_deeplink(item.uri),
-            seller_rating=rating.value if rating is not None and rating.count != 0 else None,
+            seller_rating=rating.value if rating is not None and rating.value and rating.count else None,
             seller_review_count=rating.count if rating is not None else None,
         )
 
@@ -1001,7 +985,7 @@ def get_flight(
         raise fare_missing_error('skyscanner', value, cut_short=not completed, reason='NOT_IN_RESULTS', alternative='naver')
     # 큰 검색 응답은 수백 MB 라 판매처 가격 폴링 동안 들고 있지 않는다
     del response, found
-    sonar, sonar_completed, sonar_stopped = _run_sonar(client, legs, conditions, itinerary_id, session_id, result, value)
+    sonar, sonar_completed, sonar_stopped = _run_sonar(client, legs, conditions, itinerary_id, session_id, value)
     groups, unpriced, unreadable, pending = _sonar_offers(result, sonar, conditions)
     if not groups:
         # 가격 있는 판매처 운임을 하나도 받지 못했다. 멈춘 까닭(요청 제한·세션 ID 없음·null 이 이어짐·폴링 실패)이 있으면 그 에러로 내고,
