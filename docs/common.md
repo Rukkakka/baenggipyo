@@ -23,7 +23,7 @@
 - 공항·도시는 IATA 코드(`ICN`, 도시 `TYO`), 항공사는 IATA 2자리 코드(`KE`)와 이름. 대문자 4글자 코드(스카이스캐너 `sky_code` `CJUA`, ICAO `RKSI`)는
   IATA 가 아니라 찾지 않고 `AIRPORT_NOT_FOUND` 다 (비슷해 보이는 다른 곳을 권하지 않는다)
 - `--cabin`·`--sort` 값은 한국어(`일반석`·`프리미엄일반석`·`비즈니스석`·`일등석`, `가격`·`출발시각`·`소요시간`)나 영어(`economy`·`premium_economy`·`business`·`first`,
-  `price`·`departure`·`duration`)로 준다. 대소문자·띄어쓰기·끝의 `class` 는 가리지 않는다 (`프리미엄 일반석`, `Business Class`). 결과에는 한국어로 나온다
+  `price`·`departure`·`duration`)로 준다. 왕복이면 두 소스 모두 `오는편출발시각`(`return_departure`)도 받고(네이버는 국제선만), 그 밖에 스카이스캐너는 `추천`(`best`·`recommended`), 네이버는 `합계`(`total`)·`오는편소요시간`(`return_duration`)을 받는다 ([네이버](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md) · [스카이스캐너](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#2-search-flights--항공권-찾기)). 대소문자·띄어쓰기·끝의 `class` 는 가리지 않는다 (`프리미엄 일반석`, `Business Class`). 결과에는 한국어로 나온다
 
 | exit code | 뜻 | 출력 |
 |---|---|---|
@@ -45,7 +45,7 @@
 | `source`, `id`, `url` | 소스·항공권 ID·원 사이트 링크 |
 | `trip_type`, `cabin` | `편도`·`왕복`·`다구간`, 좌석 등급 |
 | `journeys[]` | 한 방향 여정마다 출발·도착 공항과 시각, `duration_minutes`, `stops`, `stopover_airports`, `segments[]` |
-| `segments[]` | 비행 한 번: `airline_code`, `airline`, `flight_number`, `operating_airline`(코드셰어만), 공항·시각, `duration_minutes`, `aircraft` |
+| `segments[]` | 비행 한 번: `airline_code`, `airline`, `flight_number`, `operating_airline`(코드셰어만), 공항·시각, `duration_minutes`, `aircraft`, `amenities`(스카이스캐너 `flight` 에만 키가 있다. [스카이스캐너 `flight`](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#3-flight--판매처별-가격)) |
 | `total_price_krw`, `price_per_adult_krw` | 대표 가격: 모든 승객 합계, 성인 1인 (소스가 주지 않으면 null) |
 | `seller_count`, `cheapest_seller`, `baggage_included` | 판매처 수(판매처 여러 곳에서 따로 예약하는 조합은 하나), 대표 가격의 판매처, 위탁 수하물 포함 여부 |
 | 상세 `offers[]` | 판매처마다 `seller`, `seller_type`, `total_price_krw`, `price_per_adult_krw`, `fare_name`, `baggage_included`, 예약 `url` |
@@ -69,14 +69,14 @@
 요약(`--brief`, 기본)이 빼는 키:
 
 - 항공권의 `source`·`trip_type`·`cabin`(결과의 `search` 에 있다)과 `url`(`search.url` 이나 `flight <id>` 로 연다)
-- 비행 구간(`segments[]`)의 공항·시각·소요 시간·기종·항공사 코드. `airline`·`flight_number`, 코드셰어면 `operating_airline` 만 남는다
+- 비행 구간(`segments[]`)의 공항·시각·소요 시간·기종·기내 정보(`amenities`)·항공사 코드. `airline`·`flight_number`, 코드셰어면 `operating_airline` 만 남는다
   (직항이면 공항·시각이 여정과 똑같고, 경유편은 `stopover_airports` 로 경유지를 본다). 편명이 `null` 이면 `airline_code` 를, 운항 항공사 이름이
   `null` 이면 `operating_airline_code` 를 남긴다. 공항을 옮겨 갈아타면(베이징 다싱에 내려 수도공항에서 탑승) `stopover_airports` 에는 내리는
   공항만 있으므로, 그 앞 구간의 `arrival_airport` 와 뒤 구간의 `departure_airport` 를 남긴다. 네이버는 한 구간 안에서 갈아타지 않고 내렸다 뜨는 공항도
   `stops`·`stopover_airports` 에 넣고 그 구간의 `technical_stops` 로 알린다 (요약에서도 남는다. 스카이스캐너는 채우지 않아 키가 없다)
 - 네이버 국내선 편의 `direction` (왕복은 `legs[].direction` 에 있고, 편도는 늘 가는 편이다)
 
-뺀 값(구간별 시각으로 보는 경유 대기 시간, 기종 등)이 필요하면 `--full` 로 다시 찾는다. 2026-10-20 인천→간사이 편도 10건이 `--full` 9,676자, 기본
+뺀 값(구간별 시각으로 보는 경유 대기 시간, 기종·기내 정보 등)이 필요하면 `--full` 로 다시 찾는다. 2026-10-20 인천→간사이 편도 10건이 `--full` 9,676자, 기본
 5,907자였다.
 
 `--offer-urls` 는 `--limit` 처럼 운임으로 센다. 판매처 여러 곳에서 따로 예약하는 조합은 줄이 여럿이어도 운임 하나라 줄마다 링크가 갈리지 않는다.

@@ -17,11 +17,19 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 - 스카이스캐너 `deals` 명령: 스카이스캐너가 고른 도시의 그 달 지표 가격·평소 가격·평소보다 얼마 싼지 (웹 첫 화면의 "더 저렴한 항공권" 카드가 쓰는 요청). 가장 싼 도시 목록이 아니라 스카이스캐너가 고른 도시만 싼 순으로 세운 것이고, 추정가라 날짜를 주지 않는다 (#219)
 - 스카이스캐너 `search flights` 의 `--nearby-origin`·`--nearby-destination`: 출발지·도착지 주변 공항도 함께 찾는다 (웹 "주변 공항 추가", 편도·왕복만). 켠 쪽만 `search.nearby_origin`·`search.nearby_destination` 이 있고, 항공권 ID 에 `n` 칸이 생긴다 (옛 ID 는 그대로 열린다) (#220)
 - 스카이스캐너 `search flights` 의 `--child-age`: 아이마다의 나이(0~17). 12~17세를 성인이나 8세가 아닌 그 나이로 찾는다. `--child-age` 를 준 검색에만 `search.child_ages` 가 있고, 항공권 ID 에 `a` 칸이 생긴다 (옛 ID 는 그대로 열린다) (#220)
-- 스카이스캐너 `flight` 판매처의 `seller_rating`(평점 0~5)·`seller_review_count`(후기 수). 평점을 주지 않으면 둘 다 `null`, 후기 수가 0 이면 평점은 `null`·후기 수는 `0` 이다 (#221)
+- 스카이스캐너 `flight` 판매처의 `seller_rating`(평점 0~5)·`seller_review_count`(후기 수). 평점이나 후기 수가 없으면(0 포함) 평점은 `null` 이다 (웹이 별점을 숨기는 조건과 같다) (#221, #228)
 - 스카이스캐너 `calendar` 의 날짜별 `price_level`(`낮음`·`보통`·`높음`): 스카이스캐너가 매긴 가격 등급 (#222)
+- 스카이스캐너 `search flights` 의 `--sort 추천`(스카이스캐너 웹 결과 화면의 기본 순서)·`--sort 오는편출발시각`(왕복만)과 필터 `--stops`(경유 횟수)·`--max-duration`(구간마다 소요시간 상한)·`--alliance`(항공 동맹)·`--exclude-layover`(이 공항에서 갈아타는 항공권 빼기), `search.sort`·`search.min_prices_by_stops`(경유 횟수별 최저가, 조건을 걸기 전 기준)·건 조건을 알리는 `search.stop_counts`·`max_duration_minutes`·`alliances`·`excluded_layovers`. 결과 `url` 에 `sortby`(와 직항만이면 `preferdirects=true`)가 붙어 링크를 열면 같은 순서로 보인다. `search.sort`·`search.min_prices_by_stops` 키는 옵션 없는 검색에도 늘 있다 (#229, #230)
+- 스카이스캐너 `explore` 의 `--theme`(테마, 여러 개면 모두에 드는 도시)·`--continent`(대륙, 여러 개면 하나에 드는 도시)·`--max-price`(성인 1인 지표 가격 상한)와 도시별 `continent`·`themes`, 건 조건을 알리는 결과 맨 위의 `themes`·`continents`·`max_price_krw`(조건을 준 검색에만 있다) (#231)
+- 스카이스캐너 `flight` 구간의 `aircraft`(기종, 전에는 늘 `null`)와 `amenities`(좌석 배열·간격·기내식·와이파이·엔터테인먼트·전원) (#232)
+
+### 변경
+
+- 스카이스캐너 `search flights` 의 `search.url`·항공권 `url` 끝에 옵션 없이도 `sortby=cheapest` 가 붙는다 (링크를 열면 baenggipyo 와 같은 가격순으로 보인다. 전에는 웹 기본인 추천순으로 열렸다). 기본 정렬과 옵션 없는 검색의 항공권·순서·가격은 그대로다 (#230)
 
 ### 수정
 
+- 스카이스캐너 공항 해석(`search airports` 와 공항을 받는 모든 명령)이 자동완성에 공항 없는 마을의 근처 공항 항목이 섞이면(예: `CIA`) `PARSE_ERROR` 로 끝나던 것. 이제 그 항목은 근처 공항(`near`·`distance_km`)으로 나온다 (#227)
 - 네이버 국제선 `stops`·`stopover_airports` 가 한 구간 안에서 갈아타지 않고 내렸다 뜨는 경유도 세어 웹 "경유 N" 과 같아졌다. 전에는 구간 수 - 1 로 세어 웹보다 적었으므로 `stops` 가 전보다 커질 수 있고 `stopover_airports` 에 공항이 더 들어간다 (#214)
 - 스카이스캐너 `explore --direct` 의 `notes` 가 직항으로 거를 수 없는 `calendar` 대신 `search flights --direct` 로 날짜를 확인하라고 알린다. 달을 정한 편도 결과는 `calendar` 에 그 달(`--month`)을 주라고 함께 알린다 (#223)
 
