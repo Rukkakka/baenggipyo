@@ -19,6 +19,7 @@ from baenggipyo.providers.skyscanner.api.request.airport import (
 from baenggipyo.providers.skyscanner.api.request.common import (
     SkyscannerRadarWebUnifiedSearchPollV2RequestParameterModel,
 )
+from baenggipyo.providers.skyscanner.api.response.common import SkyscannerItineraryModel
 from baenggipyo.providers.skyscanner.service.airport import (
     resolve_places,
     search_airports,
@@ -26,10 +27,12 @@ from baenggipyo.providers.skyscanner.service.airport import (
 from baenggipyo.providers.skyscanner.service.common import (
     SkyscannerLeg,
     SkyscannerPlace,
+    results_url,
 )
 from baenggipyo.providers.skyscanner.service.explore import explore
 from baenggipyo.providers.skyscanner.service.flight import (
     SkyscannerFlightConditions,
+    _matches,
     flight_id,
     get_flight,
     parse_flight_id,
@@ -61,6 +64,37 @@ def test_bot_block_sets_cooldown_and_next_call_never_reaches_server() -> None:
     assert len(sent) == 1
 
 
+# --- 필터·링크 ---
+
+def test_alliance_filter_drops_itinerary_with_any_unaligned_seller_carrier() -> None:
+    # 웹은 동맹 없는(allianceId 0) 판매 항공사가 한 비행이라도 섞이면 그 항공권을 뺀다
+    def itinerary(*alliance_ids: int) -> SkyscannerItineraryModel:
+        segments = [
+            {'origin': {'displayCode': 'ICN'}, 'destination': {'displayCode': 'NRT'}, 'marketingCarrier': {'allianceId': alliance_id}}
+            for alliance_id in alliance_ids
+        ]
+        return SkyscannerItineraryModel.model_validate({'id': 'x', 'legs': [{'stopCount': 0, 'segments': segments}]})
+
+    conditions = SkyscannerFlightConditions(alliances=['스카이팀'])
+    ids = frozenset({-31998})
+    assert _matches(itinerary(-31998, -31998), conditions, multi_city=False, alliance_ids=ids)
+    assert not _matches(itinerary(-31998, 0), conditions, multi_city=False, alliance_ids=ids)
+
+
+def test_results_url_sort_and_prefer_directs() -> None:
+    def place(code: str, entity_id: str) -> SkyscannerPlace:
+        return SkyscannerPlace(code=code, type='airport', sky_id=code, entity_id=entity_id)
+
+    icn, nrt = place('ICN', '1'), place('NRT', '2')
+    common = {'adults': 1, 'children': 0, 'infants': 0, 'cabin': '일반석', 'ages': None, 'nearby_origin': False, 'nearby_destination': False}
+    multi = [SkyscannerLeg(origin=icn, destination=nrt, date='2027-01-12'), SkyscannerLeg(origin=nrt, destination=icn, date='2027-01-15'),
+             SkyscannerLeg(origin=icn, destination=nrt, date='2027-01-20')]
+    assert 'sortby' not in results_url(multi, sort='출발시각', **common)
+    round_trip = multi[:2]
+    url = results_url(round_trip, sort='오는편출발시각', prefer_directs=True, **common)
+    assert 'preferdirects=true' in url and url.endswith('sortby=departure_inbound_asc')
+
+
 # --- 공항 해석 ---
 
 def test_nearby_airport_candidates_are_shown_but_not_resolved() -> None:
@@ -77,9 +111,12 @@ def test_nearby_airport_candidates_are_shown_but_not_resolved() -> None:
 
     seoul = {**place('SELA', '서울', 'SEL', 'SELA', '27538638', '27538638'), 'CountryName': '대한민국'}
     busan_outer = place('PUSA', '부산', 'PUS', '', '27546072', '27546072')
+    # 바깥 항목에 PlaceId 가 없는 근처 공항 항목 ('CIA' 의 Ciater, 2026-12-15 실측). 전에는 응답 전체가 PARSE_ERROR 였다
+    village = {key: value for key, value in place('', 'Ciater', '', '', '45369489', '45369489').items() if key != 'PlaceId'}
     bodies = {
         '부산': [place('PUS', '부산 김해', '', 'PUSA', '128667080', '27546072'), nearby(busan_outer, 'USN', '울산', '128669101', 61.966)],
         '서울': [seoul, place('GMP', '서울 김포', '', 'SELA', '128668604', '27538638'), nearby(seoul, 'CJJ', '청주', '128668001', 90.0)],
+        'CIA': [place('CIA', '로마 참피노', '', 'ROME', '95565076', '27539793'), nearby(village, 'CGK', '자카르타', '95673340', 129.9)],
     }
     client = SkyscannerClient(rate_limit=RateLimitPolicy(min_interval=0))
     client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(
@@ -95,8 +132,9 @@ def test_nearby_airport_candidates_are_shown_but_not_resolved() -> None:
     assert found == {
         '부산': [('PUS', '공항', '부산', None, None), ('USN', '공항', None, '부산', 62.0)],
         '서울': [('SEL', '도시', '서울', None, None), ('GMP', '공항', '서울', None, None), ('CJJ', '공항', None, '서울', 90.0)],
+        'CIA': [('CIA', '공항', '로마', None, None), ('CGK', '공항', None, 'Ciater', 129.9)],
     }
-    assert [(place.type, place.sky_id) for place in resolved.values()] == [('airport', 'PUS'), ('city', 'SELA')]
+    assert [(place.type, place.sky_id) for place in resolved.values()] == [('airport', 'PUS'), ('city', 'SELA'), ('airport', 'CIA')]
 
 
 # --- 항공권 ID ---

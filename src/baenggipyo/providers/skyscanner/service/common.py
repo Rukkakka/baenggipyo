@@ -55,6 +55,17 @@ CABIN_BY_LETTER: dict[str, CabinClass] = {letter: label for label, letter in CAB
 CHILD_AGE: int = 8
 INFANT_AGE: int = 1
 
+# `--sort` 값 → 웹 결과 화면 주소의 `sortby` (Bootstrap 청크 `Ae`, 2026-12-12). 주소에 없으면 웹은 추천순이다
+SORT_BY_PARAM: dict[str, str] = {
+    '가격': 'cheapest',
+    '추천': 'best',
+    '소요시간': 'fastest',
+    '출발시각': 'departure_outbound_asc',
+    '오는편출발시각': 'departure_inbound_asc',
+}
+# 웹 다구간 정렬 메뉴에 있는 것 (출발시각순·오는 편 출발순은 없다)
+MULTI_CITY_SORTS: tuple[str, ...] = ('가격', '추천', '소요시간')
+
 # 폴링 응답마다 그때까지의 결과 전체가 온다 (김포↔제주 왕복은 8,359건 104MB, 2026-10-11 실측). 사이트 간격(1초씩)을 따르면 큰 검색에서
 # 같은 데이터를 여러 번 받으므로 간격을 늘려 받는 횟수를 줄인다. 첫 응답 뒤 60초가 지나면 사이트처럼 멈춘다
 POLL_WAITS: tuple[float, ...] = (2.0, 3.0, 5.0, 8.0, 12.0)
@@ -148,12 +159,18 @@ def results_url(
     ages: list[int] | None,
     nearby_origin: bool,
     nearby_destination: bool,
+    sort: str | None = None,
+    prefer_directs: bool = False,
 ) -> str:
     """사이트 검색 결과 페이지 URL (홈 번들의 URL 생성 규칙).
 
     편도·왕복은 `/transport/flights/{출발}/{도착}/{YYMMDD}[/{YYMMDD}]/`, 다구간은 `/transport/d/{출발}/{YYYY-MM-DD}/{도착}/…/`.
     웹 결과 화면 주소는 주변 공항을 `outboundaltsenabled`(출발)·`inboundaltsenabled`(도착), 아이 나이를 `childrenv2`(`|` 로 이은 값)로 담고,
     다구간 주소에는 주변 공항·`rtn` 을 붙이지 않는다 (FlightsSearchControls·FlightsDayView 번들, 2026-12-12).
+
+    Args:
+        sort: 결과 순서(`--sort` 값). 주면 `sortby` 로 담아 웹도 같은 순서로 연다 (`SORT_BY_PARAM`). 다구간은 웹 정렬 메뉴에 있는 것만 담는다.
+        prefer_directs: 직항만이면 `preferdirects=true` 로 웹이 경유 필터를 직항만 켠 채로 열게 한다. 편도·왕복만 (2316 청크 `prefer_directs`, 2026-12-12).
     """
     query: dict[str, str | int] = {
         'adultsv2': adults,
@@ -163,6 +180,8 @@ def results_url(
     trip_type = leg_trip_type(legs)
     if trip_type == '다구간':
         path = ''.join(f'/{leg.origin.sky_id.lower()}/{leg.date}/{leg.destination.sky_id.lower()}' for leg in legs)
+        if sort in MULTI_CITY_SORTS:
+            query['sortby'] = SORT_BY_PARAM[sort]
         return f'{SITE_URL}/transport/d{path}/?{urlencode(query)}'
     first = legs[0]
     path = f'/{first.origin.sky_id.lower()}/{first.destination.sky_id.lower()}/{first.date.replace("-", "")[2:]}'
@@ -173,6 +192,10 @@ def results_url(
         query['outboundaltsenabled'] = 'true'
     if nearby_destination:
         query['inboundaltsenabled'] = 'true'
+    if prefer_directs:
+        query['preferdirects'] = 'true'
+    if sort is not None:
+        query['sortby'] = SORT_BY_PARAM[sort]
     return f'{SITE_URL}/transport/flights{path}/?{urlencode(query)}'
 
 

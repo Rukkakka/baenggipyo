@@ -23,6 +23,8 @@ SORT_ALIASES: dict[str, str] = {
     'price': '가격',
     'departure': '출발시각',
     'duration': '소요시간',
+    'best': '추천',
+    'recommended': '추천',
     'total': '합계',
     'return_departure': '오는편출발시각',
     'return_duration': '오는편소요시간',
@@ -61,7 +63,6 @@ DepartTimeOption = Annotated[
 ]
 ReturnTimeOption = Annotated[str | None, typer.Option('--return-time', help='오는 편 출발 시각대 시작시-끝시 (왕복만, 경계는 --depart-time 과 같다)')]
 AirlineOption = Annotated[list[str] | None, typer.Option('--airline', help='항공사 IATA 코드만 (예: KE,OZ). 반복하거나 쉼표로 구분')]
-SortOption = Annotated[str, typer.Option('--sort', help='정렬: 가격(price), 출발시각(departure), 소요시간(duration)')]
 AirportQueryArgument = Annotated[str, typer.Argument(help='공항·도시 이름 또는 코드 (예: 도쿄, 나리타, OSA)')]
 AirportLimitOption = Annotated[int, typer.Option('--limit', min=1, max=20, help='후보 수')]
 FlightIdArgument = Annotated[str, typer.Argument(metavar='ID', help='search flights 결과의 id')]

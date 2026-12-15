@@ -43,8 +43,8 @@ def _iata_code(place: SkyscannerAutosuggestPlaceModel) -> str | None:
 
 
 def _code(place: SkyscannerAutosuggestPlaceModel) -> str:
-    # 검색 요약·달력의 출발·도착 표기. IataCode 없는 도시는 스카이 ID 로 대신한다
-    return _iata_code(place) or place.place_id
+    # 검색 요약·달력의 출발·도착 표기. IataCode 없는 도시는 스카이 ID 로 대신한다 (스카이 ID 없는 후보는 _autosuggest 가 뺐다)
+    return _iata_code(place) or place.place_id or ''
 
 
 class _Candidate(NamedTuple):
@@ -87,7 +87,8 @@ def _autosuggest(client: SkyscannerClient, query: str) -> list[_Candidate]:
             continue
         else:
             candidate = _Candidate(place)
-        if candidate is None or not candidate.place.geo_id:
+        # 스카이 ID 가 없으면 항공권 ID·링크를 만들 수 없어 엔티티 ID 가 없을 때와 같이 뺀다
+        if candidate is None or not candidate.place.geo_id or not candidate.place.place_id:
             continue
         key = (candidate.place.geo_id, candidate.nearby)
         if key in seen:
@@ -116,7 +117,7 @@ def _to_place(place: SkyscannerAutosuggestPlaceModel) -> SkyscannerPlace:
     return SkyscannerPlace(
         code=_code(place),
         type='city' if _is_city(place) else 'airport',
-        sky_id=place.place_id,
+        sky_id=place.place_id or '',
         entity_id=place.geo_id or '',
         name=place.place_name,
         domestic=place.country_id == KOREA_COUNTRY_ID if place.country_id else None,

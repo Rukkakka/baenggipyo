@@ -35,10 +35,18 @@ class SkyscannerSonarLegModel(RequestModel):
         str,
         Field(pattern=r'^\d+$', description='출발 엔티티 ID (예: 인천 95673659)', alias='originEntityId')
     ]
+    add_alternative_origins: Annotated[
+        bool | None,
+        Field(description='검색이 출발지 주변 공항을 켰는지. 웹은 구간마다 검색의 값을 붙인다. 주변 공항을 켠 검색의 항공권에만 보낸다', alias='addAlternativeOrigins')
+    ] = None
     destination_entity_id: Annotated[
         str,
         Field(pattern=r'^\d+$', description='도착 엔티티 ID', alias='destinationEntityId')
     ]
+    add_alternative_destinations: Annotated[
+        bool | None,
+        Field(description='검색이 도착지 주변 공항을 켰는지 (출발 쪽과 같다)', alias='addAlternativeDestinations')
+    ] = None
     date: Annotated[
         SkyscannerSonarDateModel,
         Field(description='출발 날짜')

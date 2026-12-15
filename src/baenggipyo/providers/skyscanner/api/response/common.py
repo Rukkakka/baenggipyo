@@ -24,6 +24,15 @@ class SkyscannerSearchContextModel(ResponseModel):
     ] = None
 
 
+class SkyscannerSegmentPlaceParentModel(ResponseModel):
+    """공항이 속한 도시."""
+
+    entity_id: Annotated[
+        str | None,
+        Field(description='도시 엔티티 ID', alias='entityId')
+    ] = None
+
+
 class SkyscannerSegmentPlaceModel(ResponseModel):
     """구간의 공항."""
 
@@ -38,6 +47,14 @@ class SkyscannerSegmentPlaceModel(ResponseModel):
     name: Annotated[
         str | None,
         Field(description='공항 이름')
+    ] = None
+    entity_id: Annotated[
+        str | None,
+        Field(description='공항 엔티티 ID', alias='entityId')
+    ] = None
+    parent: Annotated[
+        SkyscannerSegmentPlaceParentModel | None,
+        Field(description='공항이 속한 도시')
     ] = None
 
 
@@ -55,6 +72,10 @@ class SkyscannerCarrierModel(ResponseModel):
     alternate_id: Annotated[
         str | None,
         Field(description='스카이스캐너 내부 코드 (예: S~)', alias='alternateId')
+    ] = None
+    alliance_id: Annotated[
+        int | None,
+        Field(description='항공 동맹 ID. 0 이면 동맹 없음 (-32000 OneWorld, -31999 Star Alliance, -31998 SkyTeam). `itineraries.alliances[].id` 와 맞춘다', alias='allianceId')
     ] = None
 
 
@@ -99,30 +120,8 @@ class SkyscannerSegmentModel(ResponseModel):
     ] = None
 
 
-class SkyscannerLegPlaceModel(ResponseModel):
-    """여정의 출발·도착 공항 (2026-12-12 실측 `{"id": "GMP", "entityId": "128668604", "displayCode": "GMP", "name": "서울 김포", …}`)."""
-
-    entity_id: Annotated[
-        str | None,
-        Field(description='공항 엔티티 ID', alias='entityId')
-    ] = None
-    display_code: Annotated[
-        str | None,
-        Field(description='IATA 공항 코드', alias='displayCode')
-    ] = None
-
-
 class SkyscannerLegModel(ResponseModel):
     """한 방향 여정."""
-
-    origin: Annotated[
-        SkyscannerLegPlaceModel | None,
-        Field(description='여정 출발 공항. 주변 공항을 켠 검색에서는 검색한 공항과 다를 수 있다 (2026-12-12 GMP)')
-    ] = None
-    destination: Annotated[
-        SkyscannerLegPlaceModel | None,
-        Field(description='여정 도착 공항. 주변 공항을 켠 검색에서는 검색한 공항과 다를 수 있다')
-    ] = None
 
     duration_in_minutes: Annotated[
         int | None,
@@ -245,6 +244,10 @@ class SkyscannerItineraryModel(ResponseModel):
         bool | None,
         Field(description='직접 갈아타는(셀프 환승) 항공권인지', alias='isSelfTransfer')
     ] = None
+    score: Annotated[
+        float | None,
+        Field(description='스카이스캐너가 매긴 추천 점수. 웹 추천순(기본 정렬)의 1차 기준. 클수록 앞')
+    ] = None
 
 
 class SkyscannerAgentModel(ResponseModel):
@@ -264,6 +267,58 @@ class SkyscannerAgentModel(ResponseModel):
     ] = None
 
 
+class SkyscannerAllianceModel(ResponseModel):
+    """항공 동맹 (응답에 나온 것만 있다)."""
+
+    id: Annotated[
+        int | None,
+        Field(description='동맹 ID (`SkyscannerCarrierModel.alliance_id` 와 같은 값)')
+    ] = None
+    name: Annotated[
+        str | None,
+        Field(description='동맹 이름 (OneWorld·Star Alliance·SkyTeam)')
+    ] = None
+
+
+class SkyscannerStopPriceModel(ResponseModel):
+    """경유 횟수 한 칸의 최저가."""
+
+    is_present: Annotated[
+        bool | None,
+        Field(description='그 칸에 항공권이 있는지', alias='isPresent')
+    ] = None
+    raw_price: Annotated[
+        float | None,
+        Field(description='그 칸 항공권 대표 가격의 최솟값 (모든 승객 합계, 원)', alias='rawPrice')
+    ] = None
+
+
+class SkyscannerStopPricesModel(ResponseModel):
+    """경유 횟수별 최저가 (직항·1회·2회 이상)."""
+
+    direct: Annotated[
+        SkyscannerStopPriceModel | None,
+        Field(description='직항')
+    ] = None
+    one: Annotated[
+        SkyscannerStopPriceModel | None,
+        Field(description='1회 경유')
+    ] = None
+    two_or_more: Annotated[
+        SkyscannerStopPriceModel | None,
+        Field(description='2회 이상 경유', alias='twoOrMore')
+    ] = None
+
+
+class SkyscannerFilterStatsModel(ResponseModel):
+    """웹 필터 옆에 보이는 값 (경유 횟수별 최저가만 읽는다)."""
+
+    stop_prices: Annotated[
+        SkyscannerStopPricesModel | None,
+        Field(description='경유 횟수별 최저가', alias='stopPrices')
+    ] = None
+
+
 class SkyscannerItinerariesModel(ResponseModel):
     results: Annotated[
         list[SkyscannerItineraryModel],
@@ -273,6 +328,14 @@ class SkyscannerItinerariesModel(ResponseModel):
         list[SkyscannerAgentModel],
         Field(description='판매처 목록')
     ] = []
+    alliances: Annotated[
+        list[SkyscannerAllianceModel] | None,
+        Field(description='이 검색 결과에 나온 항공 동맹')
+    ] = None
+    filter_stats: Annotated[
+        SkyscannerFilterStatsModel | None,
+        Field(description='필터 옆에 보이는 통계', alias='filterStats')
+    ] = None
 
 
 class SkyscannerQuoteModel(ResponseModel):
@@ -297,6 +360,19 @@ class SkyscannerFlightQuotesModel(ResponseModel):
     ] = None
 
 
+class SkyscannerContinentModel(ResponseModel):
+    """어디든지 도시의 대륙 (2026-12-12 실측: AS 아시아·EU 유럽·NA 북아메리카·SA 남아메리카·OC 오세아니아·AF 아프리카)."""
+
+    code: Annotated[
+        str | None,
+        Field(description='대륙 코드 (AS·EU·NA·SA·OC·AF)')
+    ] = None
+    name: Annotated[
+        str | None,
+        Field(description='대륙 이름 (예: 아시아)')
+    ] = None
+
+
 class SkyscannerLocationModel(ResponseModel):
     id: Annotated[
         str | None,
@@ -317,6 +393,10 @@ class SkyscannerLocationModel(ResponseModel):
     parent_location: Annotated[
         'SkyscannerLocationModel | None',
         Field(description='상위 위치 (도시의 나라). 어디든지 결과는 2026-10-20 실측 늘 null 이고 content.parentLocation 에 온다', alias='parentLocation')
+    ] = None
+    continent: Annotated[
+        SkyscannerContinentModel | None,
+        Field(description='대륙 (어디든지 도시. 웹의 대륙 필터가 이 코드로 거른다)')
     ] = None
 
 
@@ -348,6 +428,27 @@ class SkyscannerEverywhereResultModel(ResponseModel):
     ] = None
 
 
+class SkyscannerEverywhereBucketModel(ResponseModel):
+    """어디든지 묶음. `category` 가 `VIBES` 인 묶음이 테마이고, `result_ids` 의 `location-<숫자>` 가 그 테마에 드는 도시의 위치 ID 다."""
+
+    id: Annotated[
+        str | None,
+        Field(description='묶음 ID (예: BEACH, CHEAPEST_FLIGHTS)')
+    ] = None
+    label: Annotated[
+        str | None,
+        Field(description='묶음 이름 (예: 해변)')
+    ] = None
+    category: Annotated[
+        str | None,
+        Field(description='묶음 종류 (NON_CATEGORIZED, VIBES)')
+    ] = None
+    result_ids: Annotated[
+        list[str] | None,
+        Field(description='묶음에 드는 결과 ID (location-<위치 ID>)', alias='resultIds')
+    ] = None
+
+
 class SkyscannerEverywhereDestinationModel(ResponseModel):
     context: Annotated[
         SkyscannerSearchContextModel | None,
@@ -357,6 +458,10 @@ class SkyscannerEverywhereDestinationModel(ResponseModel):
         list[SkyscannerEverywhereResultModel],
         Field(description='목적지·광고')
     ] = []
+    buckets: Annotated[
+        list[SkyscannerEverywhereBucketModel] | None,
+        Field(description='묶음 (최저가·테마). 2026-12-12 실측 VIBES 묶음 여섯이 온다')
+    ] = None
 
 
 class SkyscannerRadarWebUnifiedSearchV2ResponseModel(ResponseModel):

@@ -132,10 +132,11 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 | 모델 | 요약에서 빼는 필드 | 대신 볼 곳 |
 | --- | --- | --- |
 | `Itinerary` | `source`, `url`, `trip_type`, `cabin` | 결과의 `search`(`search.url`), 항공권 링크는 `flight <id>` |
-| `Segment` | `airline_code`(편명을 알 때만), `operating_airline_code`(운항 항공사 이름을 알 때만), 공항·시각, `duration_minutes`, `aircraft` | 편명 앞 코드, 운항 항공사 이름, 여정 공항·시각과 `stopover_airports` (직항이면 여정과 똑같다) |
+| `Segment` | `airline_code`(편명을 알 때만), `operating_airline_code`(운항 항공사 이름을 알 때만), 공항·시각, `duration_minutes`, `aircraft`, `amenities`(있을 때) | 편명 앞 코드, 운항 항공사 이름, 여정 공항·시각과 `stopover_airports` (직항이면 여정과 똑같다) |
 | `NaverDomesticItinerary` | 위에 더해 `direction` | 왕복은 `legs[].direction`, 편도는 늘 가는 편 |
 
 `Segment.technical_stops`(갈아타지 않고 내렸다 뜨는 경유, 있을 때만 키)는 요약에서도 뺀 필드가 아니라 그대로 남는다.
+`Segment.amenities`(소스가 줄 때만 키, 구간에 값이 없으면 `null`)는 `aircraft` 와 함께 요약에서 빠진다.
 
 ### 금액·시각·코드
 
@@ -156,13 +157,14 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 
 모델은 `core/flight.py` 에 있고 필드 의미는 각 필드의 `description` 이 기준이다. 모두 `FlightModel` 을 상속해
 `not_applicable_fields()` 로 해당 없는 키를 뺀다. 소스에만 있는 필드는 소스 서브클래스에 둔다 (네이버 `NaverItinerary` 의
-`card_discount_*`·`regular_*`(할인이 없으면 키 없음, 할인가를 썼는데 정가를 모르면 `null`)·`tags`(웹 배지, 있을 때만 키), `NaverOffer` 의 `payment_condition`·`ad`·`overseas_seller`(국제선 `flight` 만 키가 있고 판매처 유형을 모르면 `null`)·`korean_website`·`korean_cs`(해외업체일 때만 키, 해외업체인데 네이버가 값을 주지 않으면 `null`), 스카이스캐너 `SkyscannerItinerary` 의 `self_transfer`, `SkyscannerOffer` 의 `seller_rating`·`seller_review_count`(`flight` 에 늘 있다. 평점을 주지 않으면 둘 다 `null`, 후기 수가 0 이면 평점 `null`·후기 수 `0`), `SkyscannerDestination` 의 `sky_code`).
+`card_discount_*`·`regular_*`(할인이 없으면 키 없음, 할인가를 썼는데 정가를 모르면 `null`)·`tags`(웹 배지, 있을 때만 키), `NaverOffer` 의 `payment_condition`·`ad`·`overseas_seller`(국제선 `flight` 만 키가 있고 판매처 유형을 모르면 `null`)·`korean_website`·`korean_cs`(해외업체일 때만 키, 해외업체인데 네이버가 값을 주지 않으면 `null`), 스카이스캐너 `SkyscannerItinerary` 의 `self_transfer`, `SkyscannerOffer` 의 `seller_rating`·`seller_review_count`(`flight` 에 늘 있다. 평점이나 후기 수가 없으면(0 포함) 평점은 `null` 이고 후기 수는 받은 값 그대로다. 스카이스캐너가 평점 칸을 아예 주지 않으면 둘 다 `null`), `SkyscannerDestination` 의 `sky_code`·`continent`(늘 있고 대륙을 모르면 `null`)·`themes`(늘 있고 `[]` 는 테마 없음, 응답에 테마 정보가 없거나 도시의 위치 ID 가 없어 모르면 `null`)).
 
 | 모델 | 쓰는 명령 | 필드 | 키를 빼는 경우 |
 | --- | --- | --- | --- |
 | `Airport` | `search airports` | `code`, `type`(`공항`·`도시`), `name`, `city`, `country`, `airports`, `domestic`, `near`, `distance_km` | 공항의 `airports`, 근처 공항이 아닌 후보의 `near`·`distance_km` (근처 공항인데 기준 장소 이름·거리를 모르면 `null`) |
 | `SearchLeg` | `search flights` 의 `search.legs[]` | `origin`, `destination`, `date` | — |
-| `Segment` | (여정 안) | `airline_code`, `airline`, `flight_number`, `operating_airline_code`, `operating_airline`, `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`, `aircraft`, `technical_stops` | 공동운항이 아니면 `operating_*`, 갈아타지 않고 내렸다 뜨는 경유가 없으면 `technical_stops` (네이버만 채운다) |
+| `Segment` | (여정 안) | `airline_code`, `airline`, `flight_number`, `operating_airline_code`, `operating_airline`, `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`, `aircraft`, `amenities`, `technical_stops` | 공동운항이 아니면 `operating_*`, 갈아타지 않고 내렸다 뜨는 경유가 없으면 `technical_stops` (네이버만 채운다), 소스가 기내 정보를 주지 않으면 `amenities` (스카이스캐너 `flight` 만 채운다. 그 구간에 값이 없으면 `null`) |
+| `SegmentAmenities` | `Segment.amenities` (스카이스캐너 `flight`) | `seat_layout`, `seat_pitch`, `meals`, `wifi`, `entertainment`, `power` | — (소스가 준 문구 그대로. `meals`·`wifi`·`entertainment`·`power` 는 소스가 유료·포함으로 알릴 때만 문구가 있고 그 밖에는 `null`) |
 | `TechnicalStop` | `Segment.technical_stops[]` | `airport`, `duration_minutes` | — (모르면 `null`) |
 | `Journey` | (항공권 안) | `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`(경유 대기 포함), `stops`, `stopover_airports`, `segments` | — (네이버는 `stops`·`stopover_airports` 에 갈아타지 않고 내렸다 뜨는 경유도 넣는다. 구간의 `technical_stops` 와 같은 값이다. 스카이스캐너는 서버가 준 경유 횟수와 구간 도착 공항 그대로다) |
 | `Itinerary` | `search flights` | `source`, `id`, `url`, `trip_type`, `cabin`, `journeys`, `total_price_krw`, `price_per_adult_krw`, `seller_count`, `cheapest_seller`, `baggage_included` | — |
@@ -189,7 +191,8 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   결과 맨 위 `direct` 로 한 번 낸다. 네이버는 날마다 `stops`·`airline_codes` 를 주고 스카이스캐너는 주지 않는다 (스카이스캐너는 날마다 `price_level` 을 주고 네이버는 주지 않는다).
 - 명령 결과를 감싸는 모델(`NaverFlightSearchResult` 등)은 각 service 모듈에 있고, `notes` 는 `Field(exclude=True)` 로 두어 `emit(..., notes=...)` 로 낸다.
   두 소스가 똑같은 모양으로 내는 `search airports` 결과(`AirportSearchResult`)와 `search flights` 의 `search`(`SearchSummary`)는 `core/flight.py` 에 하나만
-  두고, 소스에만 있는 필드는 서브클래스로 붙인다 (스카이스캐너 `search.total_count`, `--child-age` 를 준 검색에만 `search.child_ages`, 주변 공항을 켠 쪽에만 `search.nearby_origin`·`search.nearby_destination`).
+  두고, 소스에만 있는 필드는 서브클래스로 붙인다 (스카이스캐너 `search.total_count`·`search.sort`·`search.min_prices_by_stops`(응답에 없거나 검색이 덜 끝났으면 `null`)는 늘, `--child-age` 를 준 검색에만 `search.child_ages`, 주변 공항을 켠 쪽에만 `search.nearby_origin`·`search.nearby_destination`,
+  그 조건을 준 검색에만 `search.stop_counts`·`search.max_duration_minutes`·`search.alliances`·`search.excluded_layovers`).
 
 ### 내보내지 않는 정보
 
