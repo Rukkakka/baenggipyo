@@ -19,6 +19,7 @@ from baenggipyo.providers.skyscanner.api.request.airport import (
 from baenggipyo.providers.skyscanner.api.request.common import (
     SkyscannerRadarWebUnifiedSearchPollV2RequestParameterModel,
 )
+from baenggipyo.providers.skyscanner.api.response.common import SkyscannerItineraryModel
 from baenggipyo.providers.skyscanner.service.airport import (
     resolve_places,
     search_airports,
@@ -30,6 +31,7 @@ from baenggipyo.providers.skyscanner.service.common import (
 from baenggipyo.providers.skyscanner.service.explore import explore
 from baenggipyo.providers.skyscanner.service.flight import (
     SkyscannerFlightConditions,
+    _matches,
     flight_id,
     get_flight,
     parse_flight_id,
@@ -59,6 +61,23 @@ def test_bot_block_sets_cooldown_and_next_call_never_reaches_server() -> None:
         with pytest.raises(RateLimitedError):
             client.run_request_autosuggest_search_search_flight_v1(parameter)
     assert len(sent) == 1
+
+
+# --- 필터·링크 ---
+
+def test_alliance_filter_drops_itinerary_with_any_unaligned_seller_carrier() -> None:
+    # 웹은 동맹 없는(allianceId 0) 판매 항공사가 한 비행이라도 섞이면 그 항공권을 뺀다
+    def itinerary(*alliance_ids: int) -> SkyscannerItineraryModel:
+        segments = [
+            {'origin': {'displayCode': 'ICN'}, 'destination': {'displayCode': 'NRT'}, 'marketingCarrier': {'allianceId': alliance_id}}
+            for alliance_id in alliance_ids
+        ]
+        return SkyscannerItineraryModel.model_validate({'id': 'x', 'legs': [{'stopCount': 0, 'segments': segments}]})
+
+    conditions = SkyscannerFlightConditions(alliances=['스카이팀'])
+    ids = frozenset({-31998})
+    assert _matches(itinerary(-31998, -31998), conditions, multi_city=False, alliance_ids=ids)
+    assert not _matches(itinerary(-31998, 0), conditions, multi_city=False, alliance_ids=ids)
 
 
 # --- 공항 해석 ---

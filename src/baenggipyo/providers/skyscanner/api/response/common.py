@@ -24,6 +24,15 @@ class SkyscannerSearchContextModel(ResponseModel):
     ] = None
 
 
+class SkyscannerSegmentPlaceParentModel(ResponseModel):
+    """공항이 속한 도시."""
+
+    entity_id: Annotated[
+        str | None,
+        Field(description='도시 엔티티 ID', alias='entityId')
+    ] = None
+
+
 class SkyscannerSegmentPlaceModel(ResponseModel):
     """구간의 공항."""
 
@@ -38,6 +47,14 @@ class SkyscannerSegmentPlaceModel(ResponseModel):
     name: Annotated[
         str | None,
         Field(description='공항 이름')
+    ] = None
+    entity_id: Annotated[
+        str | None,
+        Field(description='공항 엔티티 ID', alias='entityId')
+    ] = None
+    parent: Annotated[
+        SkyscannerSegmentPlaceParentModel | None,
+        Field(description='공항이 속한 도시')
     ] = None
 
 
@@ -55,6 +72,10 @@ class SkyscannerCarrierModel(ResponseModel):
     alternate_id: Annotated[
         str | None,
         Field(description='스카이스캐너 내부 코드 (예: S~)', alias='alternateId')
+    ] = None
+    alliance_id: Annotated[
+        int | None,
+        Field(description='항공 동맹 ID. 0 이면 동맹 없음 (-32000 OneWorld, -31999 Star Alliance, -31998 SkyTeam). `itineraries.alliances[].id` 와 맞춘다', alias='allianceId')
     ] = None
 
 
@@ -242,6 +263,58 @@ class SkyscannerAgentModel(ResponseModel):
     ] = None
 
 
+class SkyscannerAllianceModel(ResponseModel):
+    """항공 동맹 (응답에 나온 것만 있다)."""
+
+    id: Annotated[
+        int | None,
+        Field(description='동맹 ID (`SkyscannerCarrierModel.alliance_id` 와 같은 값)')
+    ] = None
+    name: Annotated[
+        str | None,
+        Field(description='동맹 이름 (OneWorld·Star Alliance·SkyTeam)')
+    ] = None
+
+
+class SkyscannerStopPriceModel(ResponseModel):
+    """경유 횟수 한 칸의 최저가."""
+
+    is_present: Annotated[
+        bool | None,
+        Field(description='그 칸에 항공권이 있는지', alias='isPresent')
+    ] = None
+    raw_price: Annotated[
+        float | None,
+        Field(description='그 칸 항공권 대표 가격의 최솟값 (모든 승객 합계, 원)', alias='rawPrice')
+    ] = None
+
+
+class SkyscannerStopPricesModel(ResponseModel):
+    """경유 횟수별 최저가 (직항·1회·2회 이상)."""
+
+    direct: Annotated[
+        SkyscannerStopPriceModel | None,
+        Field(description='직항')
+    ] = None
+    one: Annotated[
+        SkyscannerStopPriceModel | None,
+        Field(description='1회 경유')
+    ] = None
+    two_or_more: Annotated[
+        SkyscannerStopPriceModel | None,
+        Field(description='2회 이상 경유', alias='twoOrMore')
+    ] = None
+
+
+class SkyscannerFilterStatsModel(ResponseModel):
+    """웹 필터 옆에 보이는 값 (경유 횟수별 최저가만 읽는다)."""
+
+    stop_prices: Annotated[
+        SkyscannerStopPricesModel | None,
+        Field(description='경유 횟수별 최저가', alias='stopPrices')
+    ] = None
+
+
 class SkyscannerItinerariesModel(ResponseModel):
     results: Annotated[
         list[SkyscannerItineraryModel],
@@ -251,6 +324,14 @@ class SkyscannerItinerariesModel(ResponseModel):
         list[SkyscannerAgentModel],
         Field(description='판매처 목록')
     ] = []
+    alliances: Annotated[
+        list[SkyscannerAllianceModel] | None,
+        Field(description='이 검색 결과에 나온 항공 동맹')
+    ] = None
+    filter_stats: Annotated[
+        SkyscannerFilterStatsModel | None,
+        Field(description='필터 옆에 보이는 통계', alias='filterStats')
+    ] = None
 
 
 class SkyscannerQuoteModel(ResponseModel):

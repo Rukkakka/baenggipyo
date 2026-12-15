@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import sys
@@ -73,6 +74,12 @@ COUNTRY_CODE_PATTERN: re.Pattern[str] = re.compile(r'^[A-Z]{2}$')
 HOURS_INPUT_PATTERN: re.Pattern[str] = re.compile(r'^(?P<start>\d{1,2})-(?P<end>\d{1,2})$')
 # CLI 가 받는 승객 합계 상한 (validate_passengers). 소스 요청 모델의 유형별 상한(api/request/common.py)과는 따로 둔다
 MAX_PASSENGERS: int = 9
+# `--max-duration` 범위 (시간, 두 소스 공통). 큰 유한수(1e308)는 분으로 바꿀 때 inf 로 넘쳐 round 가 터진다 (2026-12-11 리뷰).
+# 100시간이면 경유 대기를 넣어도 넉넉하다
+MAX_DURATION_MIN_HOURS: float = 0.5
+MAX_DURATION_MAX_HOURS: float = 100
+# `--stops` 값: 0 직항, 1 1회, 2 2회 이상 (두 소스 공통)
+STOP_COUNT_CHOICES: tuple[str, ...] = ('0', '1', '2')
 
 
 def _dumps(data: Any, pretty: bool | None) -> str:
@@ -420,6 +427,29 @@ def validate_passengers(adults: int, children: int, infants: int) -> None:
         raise typer.BadParameter(f'승객은 모두 {MAX_PASSENGERS}명까지입니다', param_hint='--adults/--children/--infants')
     if infants > adults:
         raise typer.BadParameter('유아는 성인 수보다 많을 수 없습니다', param_hint='--infants')
+
+
+def parse_stop_counts(values: list[str] | None, *, direct: bool) -> list[int]:
+    """`--stops 0,1` / `--stops 0 --stops 1` 을 경유 횟수 목록(오름차순)으로. 0 직항·1 1회·2 2회 이상이다.
+
+    두 소스의 `search flights` 가 함께 쓴다. `--direct` 와 1·2 는 서로 어긋나는 조건이라 함께 받지 않는다.
+    """
+    stop_counts = sorted({int(value) for value in split_csv(values, STOP_COUNT_CHOICES, '--stops')})
+    if direct and any(count >= 1 for count in stop_counts):
+        raise typer.BadParameter('--direct 와 --stops 1·2 는 함께 쓸 수 없습니다', param_hint='--stops')
+    return stop_counts
+
+
+def parse_max_duration_minutes(hours: float | None) -> int | None:
+    """`--max-duration 10.5`(시간)를 분으로. 주지 않았으면 None. 두 소스의 `search flights` 가 함께 쓴다.
+
+    click 의 float 는 nan 도 받고 min·max 검사도 지나가 시간을 분으로 바꿀 때 터진다. 범위는 두 소스의 옵션 정의가 `MAX_DURATION_MIN_HOURS`·`MAX_DURATION_MAX_HOURS` 로 막는다.
+    """
+    if hours is None:
+        return None
+    if not math.isfinite(hours):
+        raise typer.BadParameter('시간을 숫자로 주세요 (예: 10, 10.5)', param_hint='--max-duration')
+    return round(hours * 60)
 
 
 def parse_airlines(values: list[str] | None) -> list[str]:

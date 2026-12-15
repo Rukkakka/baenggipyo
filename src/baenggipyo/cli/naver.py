@@ -1,7 +1,5 @@
 """`baenggipyo naver` 하위 명령. 사용법은 docs/naver.md, 구현 메모는 docs/development/providers/naver.md."""
 
-import math
-
 import typer
 
 from baenggipyo.cli.options import (
@@ -30,6 +28,8 @@ from baenggipyo.cli.options import (
     TripDaysOption,
 )
 from baenggipyo.cli.output import (
+    MAX_DURATION_MAX_HOURS,
+    MAX_DURATION_MIN_HOURS,
     emit,
     handle_errors,
     one_of,
@@ -38,8 +38,9 @@ from baenggipyo.cli.output import (
     parse_date,
     parse_leg_hours,
     parse_legs,
+    parse_max_duration_minutes,
     parse_month,
-    split_csv,
+    parse_stop_counts,
     validate_passengers,
 )
 from baenggipyo.core.errors import BaenggipyoError
@@ -124,10 +125,9 @@ MaxDurationOption = Annotated[
     float | None,
     typer.Option(
         '--max-duration',
-        min=0.5,
-        # 큰 유한수(1e308)는 분으로 바꿀 때 inf 로 넘쳐 round 가 터진다 (2026-12-11 리뷰). 100시간이면 경유 대기를 넣어도 넉넉하다
-        max=100,
-        help='구간마다 소요시간 상한 (시간, 0.5~100, 경유 대기 포함. 예: 10, 10.5). 왕복이면 가는 편·오는 편 각각에 건다. 국제선만',
+        min=MAX_DURATION_MIN_HOURS,
+        max=MAX_DURATION_MAX_HOURS,
+        help=f'구간마다 소요시간 상한 (시간, {MAX_DURATION_MIN_HOURS:g}~{MAX_DURATION_MAX_HOURS:g}, 경유 대기 포함. 예: 10, 10.5). 왕복이면 가는 편·오는 편 각각에 건다. 국제선만',
     ),
 ]
 MinPriceOption = Annotated[int | None, typer.Option('--min-price', min=0, help='성인 1인 가격 하한 (원). 국제선만')]
@@ -147,7 +147,6 @@ DescOption = Annotated[
     ),
 ]
 
-STOP_COUNT_CHOICES: tuple[str, ...] = ('0', '1', '2')
 RETURN_SORTS: tuple[str, ...] = ('오는편출발시각', '오는편소요시간')
 
 
@@ -275,14 +274,10 @@ def search_flights_command(
     raw_legs = parse_legs(origin, destination, depart, return_, leg)
     hours = parse_leg_hours(raw_legs, depart_time, return_time)
     sort_by = one_of(sort, FLIGHT_SORTS, '--sort', SORT_ALIASES) if sort is not None else None
-    stop_counts = sorted({int(value) for value in split_csv(stops, STOP_COUNT_CHOICES, '--stops')})
-    if direct and any(count >= 1 for count in stop_counts):
-        raise typer.BadParameter('--direct 와 --stops 1·2 는 함께 쓸 수 없습니다', param_hint='--stops')
+    stop_counts = parse_stop_counts(stops, direct=direct)
     if min_price is not None and max_price is not None and min_price > max_price:
         raise typer.BadParameter('--min-price 가 --max-price 보다 큽니다', param_hint='--min-price')
-    # click 의 float 는 nan 도 받고 min·max 검사도 지나가 시간을 분으로 바꿀 때 터진다
-    if max_duration is not None and not math.isfinite(max_duration):
-        raise typer.BadParameter('시간을 숫자로 주세요 (예: 10, 10.5)', param_hint='--max-duration')
+    max_duration_minutes = parse_max_duration_minutes(max_duration)
     if desc and sort_by == '합계':
         raise typer.BadParameter('--desc 는 --sort 합계 와 함께 쓸 수 없습니다', param_hint='--desc')
     if sort_by in RETURN_SORTS and len(raw_legs) != 2:
@@ -291,7 +286,7 @@ def search_flights_command(
         conditions = _conditions(
             adults, children, infants, cabin, direct, airline, hours, card,
             stop_counts=stop_counts,
-            max_duration_minutes=round(max_duration * 60) if max_duration is not None else None,
+            max_duration_minutes=max_duration_minutes,
             min_price_krw=min_price,
             max_price_krw=max_price,
             same_airline=same_airline,
