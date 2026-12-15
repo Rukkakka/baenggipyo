@@ -77,9 +77,12 @@ def test_nearby_airport_candidates_are_shown_but_not_resolved() -> None:
 
     seoul = {**place('SELA', '서울', 'SEL', 'SELA', '27538638', '27538638'), 'CountryName': '대한민국'}
     busan_outer = place('PUSA', '부산', 'PUS', '', '27546072', '27546072')
+    # 바깥 항목에 PlaceId 가 없는 근처 공항 항목 ('CIA' 의 Ciater, 2026-12-15 실측). 전에는 응답 전체가 PARSE_ERROR 였다
+    village = {key: value for key, value in place('', 'Ciater', '', '', '45369489', '45369489').items() if key != 'PlaceId'}
     bodies = {
         '부산': [place('PUS', '부산 김해', '', 'PUSA', '128667080', '27546072'), nearby(busan_outer, 'USN', '울산', '128669101', 61.966)],
         '서울': [seoul, place('GMP', '서울 김포', '', 'SELA', '128668604', '27538638'), nearby(seoul, 'CJJ', '청주', '128668001', 90.0)],
+        'CIA': [place('CIA', '로마 참피노', '', 'ROME', '95565076', '27539793'), nearby(village, 'CGK', '자카르타', '95673340', 129.9)],
     }
     client = SkyscannerClient(rate_limit=RateLimitPolicy(min_interval=0))
     client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(
@@ -95,8 +98,9 @@ def test_nearby_airport_candidates_are_shown_but_not_resolved() -> None:
     assert found == {
         '부산': [('PUS', '공항', '부산', None, None), ('USN', '공항', None, '부산', 62.0)],
         '서울': [('SEL', '도시', '서울', None, None), ('GMP', '공항', '서울', None, None), ('CJJ', '공항', None, '서울', 90.0)],
+        'CIA': [('CIA', '공항', '로마', None, None), ('CGK', '공항', None, 'Ciater', 129.9)],
     }
-    assert [(place.type, place.sky_id) for place in resolved.values()] == [('airport', 'PUS'), ('city', 'SELA')]
+    assert [(place.type, place.sky_id) for place in resolved.values()] == [('airport', 'PUS'), ('city', 'SELA'), ('airport', 'CIA')]
 
 
 # --- 항공권 ID ---

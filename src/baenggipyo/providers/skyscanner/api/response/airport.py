@@ -29,9 +29,9 @@ class SkyscannerAutosuggestPlaceModel(ResponseModel):
     """
 
     place_id: Annotated[
-        str,
-        Field(description='스카이 ID (공항 NRT, 도시 TYOA, 나라 JP)', alias='PlaceId')
-    ]
+        str | None,
+        Field(description="스카이 ID (공항 NRT, 도시 TYOA, 나라 JP). 근처 공항 항목 바깥에는 없을 수 있다 (2026-12-15 'CIA' 의 Ciater·Cía 항목)", alias='PlaceId')
+    ] = None
     place_name: Annotated[
         str | None,
         Field(description='이름 (공항은 "도쿄 나리타" 처럼 도시 이름이 붙는다)', alias='PlaceName')
