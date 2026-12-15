@@ -485,6 +485,35 @@ class TechnicalStop(FlightModel):
     ] = None
 
 
+class SegmentAmenities(FlightModel):
+    """구간의 기내 정보. 소스가 준 문구 그대로다."""
+
+    seat_layout: Annotated[
+        str | None,
+        Field(description='좌석 배열 (예: 좌석 레이아웃 3-3-3). 모르면 null')
+    ]
+    seat_pitch: Annotated[
+        str | None,
+        Field(description='앞뒤 좌석 간격 (예: 앞뒤 좌석간 거리 79cm). 모르면 null')
+    ]
+    meals: Annotated[
+        str | None,
+        Field(description='기내식 (예: 가벼운 식사(유료)). 소스가 유료·포함으로 알려 줄 때만 문구가 있고 그 밖에는 null (없는지 모르는지는 가리지 않는다)')
+    ]
+    wifi: Annotated[
+        str | None,
+        Field(description='와이파이. 소스가 유료·포함으로 알려 줄 때만 문구가 있고 그 밖에는 null')
+    ]
+    entertainment: Annotated[
+        str | None,
+        Field(description='기내 엔터테인먼트. 소스가 유료·포함으로 알려 줄 때만 문구가 있고 그 밖에는 null')
+    ]
+    power: Annotated[
+        str | None,
+        Field(description='좌석 전원. 소스가 유료·포함으로 알려 줄 때만 문구가 있고 그 밖에는 null')
+    ]
+
+
 class Segment(FlightModel):
     """비행 한 번."""
 
@@ -532,6 +561,10 @@ class Segment(FlightModel):
         str | None,
         Field(description='기종')
     ] = None
+    amenities: Annotated[
+        SegmentAmenities | None,
+        Field(description='기내 정보 (좌석 배열·간격·기내식·와이파이·엔터테인먼트·전원). 소스가 줄 때만 키가 있다 (스카이스캐너 flight). 소스가 이 구간의 값을 주지 않으면 null')
+    ] = None
     technical_stops: Annotated[
         list[TechnicalStop] | None,
         Field(description='이 구간 안에서 비행기를 갈아타지 않고 내렸다 뜨는 경유 (지나는 순서). 그런 경유가 있을 때만 키가 있다. 여정의 stops·stopover_airports 에도 들어간다')
@@ -547,13 +580,15 @@ class Segment(FlightModel):
         omitted = set() if codeshare else {'operating_airline_code', 'operating_airline'}
         if not self.technical_stops:
             omitted.add('technical_stops')
+        if 'amenities' not in self.model_fields_set:
+            omitted.add('amenities')
         return frozenset(omitted)
 
     def brief_omitted_fields(self) -> frozenset[str]:
         # 편명·항공사(코드셰어면 운항 항공사)만 남긴다. 코드는 편명 앞에 있고, 공항·시각은 여정과 경유 공항에 있다 (직항이면 여정과 똑같다).
         # 공항을 옮겨 갈아타는 곳의 공항은 여정이 되돌린다 (`Journey.restore_brief`).
         # 편명을 모르면 판매 항공사 코드를, 운항 항공사 이름을 모르면 운항 항공사 코드를 남긴다 (빼면 요약에서 그 항공사를 알 수 없다)
-        omitted = {'departure_airport', 'arrival_airport', 'departure_at', 'arrival_at', 'duration_minutes', 'aircraft'}
+        omitted = {'departure_airport', 'arrival_airport', 'departure_at', 'arrival_at', 'duration_minutes', 'aircraft', 'amenities'}
         if self.flight_number is not None:
             omitted.add('airline_code')
         if self.operating_airline is not None:

@@ -282,6 +282,8 @@ def flight_command(
 ) -> None:
     """항공권 하나의 판매처별 가격과 예약 링크. 같은 조건으로 다시 검색해 찾고(검색 1회 + 폴링), 판매처 가격은 웹 상세 화면처럼 따로 받는다(상세 1회 + 폴링).
 
+    구간마다 기종(aircraft)과 기내 정보(amenities: 좌석 배열·간격·기내식·와이파이·엔터테인먼트·전원)가 붙는다. 스카이스캐너가 주지 않은 값은 null 이다.
+
     예: baenggipyo skyscanner flight <search flights 결과의 id>
     """
     with handle_errors(SOURCE), SkyscannerClient() as client:

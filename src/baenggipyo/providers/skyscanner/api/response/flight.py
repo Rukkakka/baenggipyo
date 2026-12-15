@@ -110,6 +110,79 @@ class SkyscannerSonarPricingOptionModel(ResponseModel):
     ] = None
 
 
+class SkyscannerSonarAmenityModel(ResponseModel):
+    """기내 편의 한 가지. `assessment` 는 `ASSESSMENT_FEE`(유료)·`ASSESSMENT_INCLUDED`(포함)·`ASSESSMENT_UNAVAILABLE`·`ASSESSMENT_UNSPECIFIED` (웹 Bootstrap 청크의 열거값)."""
+
+    assessment: Annotated[
+        str | None,
+        Field(description='평가값. 유료·포함일 때만 웹이 문구를 보여 준다')
+    ] = None
+    description: Annotated[
+        str | None,
+        Field(description='문구 (예: 가벼운 식사(유료))')
+    ] = None
+
+
+class SkyscannerSonarAmenityInfoModel(ResponseModel):
+    """구간의 기종·기내 정보. 2026-12-12 ICN→NRT ZG44 상세 응답 실측: `transportType` TRANSPORT_TYPE_PLANE, `transportDescription` '787 (광동체)',
+    `layout` '좌석 레이아웃 3-3-3', `seatPitch` '앞뒤 좌석간 거리 79cm', `meals` {ASSESSMENT_FEE, '가벼운 식사(유료)'}, `wifi`·`entertainment`·`power` {ASSESSMENT_INCLUDED, ...}."""
+
+    transport_type: Annotated[
+        str | None,
+        Field(description='탈것 종류 (TRANSPORT_TYPE_PLANE 등)', alias='transportType')
+    ] = None
+    transport_description: Annotated[
+        str | None,
+        Field(description='기종 (비행기일 때)', alias='transportDescription')
+    ] = None
+    layout: Annotated[
+        str | None,
+        Field(description='좌석 배열 문구')
+    ] = None
+    seat_pitch: Annotated[
+        str | None,
+        Field(description='앞뒤 좌석 간격 문구', alias='seatPitch')
+    ] = None
+    meals: Annotated[
+        SkyscannerSonarAmenityModel | None,
+        Field(description='기내식')
+    ] = None
+    wifi: Annotated[
+        SkyscannerSonarAmenityModel | None,
+        Field(description='와이파이')
+    ] = None
+    entertainment: Annotated[
+        SkyscannerSonarAmenityModel | None,
+        Field(description='엔터테인먼트')
+    ] = None
+    power: Annotated[
+        SkyscannerSonarAmenityModel | None,
+        Field(description='좌석 전원')
+    ] = None
+
+
+class SkyscannerSonarResponseSegmentModel(ResponseModel):
+    """상세 응답의 구간. `id` 는 검색 응답의 구간 `id` 와 같은 값이다."""
+
+    id: Annotated[
+        str | None,
+        Field(description='구간 ID')
+    ] = None
+    amenity_info: Annotated[
+        SkyscannerSonarAmenityInfoModel | None,
+        Field(description='기종·기내 정보', alias='amenityInfo')
+    ] = None
+
+
+class SkyscannerSonarResponseLegModel(ResponseModel):
+    """상세 응답의 여정 한 방향."""
+
+    segments: Annotated[
+        list[SkyscannerSonarResponseSegmentModel] | None,
+        Field(description='구간')
+    ] = None
+
+
 class SkyscannerSonarItineraryModel(ResponseModel):
     """항공권 한 건의 판매처 운임. 광고 운임(`sponsoredPricingOptions`)·`token` 은 읽지 않는다."""
 
@@ -120,6 +193,10 @@ class SkyscannerSonarItineraryModel(ResponseModel):
     pricing_options: Annotated[
         list[SkyscannerSonarPricingOptionModel] | None,
         Field(description='판매처별 운임 (웹 상세 화면 순서, 실측에서는 가격 오름차순)', alias='pricingOptions')
+    ] = None
+    legs: Annotated[
+        list[SkyscannerSonarResponseLegModel] | None,
+        Field(description='구간별 기종·기내 정보를 읽는다. 여정·시각은 검색 응답에서 읽는다')
     ] = None
 
 

@@ -32,6 +32,7 @@ from baenggipyo.core.flight import (
     SearchLeg,
     SearchSummary,
     Segment,
+    SegmentAmenities,
     in_hours,
     shown_offers,
     url_omitted_notes,
@@ -123,6 +124,10 @@ SONAR_PRICED: str = 'UNPRICED_TYPE_UNSPECIFIED'
 SONAR_PENDING: str = 'UPDATE_STATUS_PENDING'
 SONAR_PRICE_UNIT: str = 'UNIT_CENTI'
 SONAR_CURRENCY: str = 'KRW'
+# 웹이 기내 편의 문구를 보여 주는 평가값 (유료·포함). Bootstrap 청크 `ve`, 2026-12-12
+SONAR_AMENITY_SHOWN: frozenset[str] = frozenset({'ASSESSMENT_FEE', 'ASSESSMENT_INCLUDED'})
+# 비행기일 때만 `transportDescription` 이 기종이다 (기차·버스면 기종이 아니다)
+SONAR_PLANE: str = 'TRANSPORT_TYPE_PLANE'
 
 PLACE_ID_PATTERN: str = r'\d+\.[A-Z0-9]{3,5}'
 LEG_ID_PATTERN: str = rf'{PLACE_ID_PATTERN}\.{PLACE_ID_PATTERN}\.\d{{8}}'
@@ -437,11 +442,37 @@ def _local_minute(value: str | None) -> str | None:
     return value[:16] if value else None
 
 
-def _segment(segment: SkyscannerSegmentModel) -> Segment:
+def _sonar_segment_details(sonar: SkyscannerSonarItineraryDetailsV3ResponseModel | None) -> dict[str, tuple[str | None, SegmentAmenities | None]]:
+    """sonar 응답의 구간 ID → (기종, 기내 정보). 웹 상세 패널이 읽는 식이다 (빈 값은 없음, 편의 문구는 유료·포함일 때만)."""
+    details: dict[str, tuple[str | None, SegmentAmenities | None]] = {}
+    for leg in (sonar.itinerary.legs or []) if sonar and sonar.itinerary else []:
+        for segment in leg.segments or []:
+            info = segment.amenity_info
+            if not segment.id:
+                continue
+            if info is None:
+                details[segment.id] = (None, None)
+                continue
+            aircraft = (info.transport_description or None) if info.transport_type in (None, SONAR_PLANE) else None
+            shown = {
+                name: ((amenity.description or None) if amenity and amenity.assessment in SONAR_AMENITY_SHOWN else None)
+                for name, amenity in (('meals', info.meals), ('wifi', info.wifi), ('entertainment', info.entertainment), ('power', info.power))
+            }
+            values = {'seat_layout': info.layout or None, 'seat_pitch': info.seat_pitch or None, **shown}
+            details[segment.id] = (aircraft, SegmentAmenities(**values) if any(values.values()) else None)
+    return details
+
+
+def _segment(segment: SkyscannerSegmentModel, details: dict[str, tuple[str | None, SegmentAmenities | None]] | None = None) -> Segment:
     marketing = segment.marketing_carrier
     operating = segment.operating_carrier
     # 모르는 코드는 빈 문자열이 아니라 None(모름)으로 둔다. 코드나 편 번호 중 하나라도 없으면 편명도 모른다
     code = (marketing.display_code or marketing.alternate_id or None) if marketing else None
+    extra: dict[str, object] = {}
+    if details is not None:
+        # 상세: 값이 없어도 키를 넘겨 null 로 낸다 (검색은 넘기지 않아 amenities 키가 없다)
+        aircraft, amenities = details.get(segment.id or '', (None, None))
+        extra = {'aircraft': aircraft, 'amenities': amenities}
     return Segment(
         airline_code=code,
         airline=marketing.name if marketing else None,
@@ -453,11 +484,12 @@ def _segment(segment: SkyscannerSegmentModel) -> Segment:
         departure_at=_local_minute(segment.departure),
         arrival_at=_local_minute(segment.arrival),
         duration_minutes=segment.duration_in_minutes,
+        **extra,
     )
 
 
-def _journey(leg: SkyscannerLegModel) -> Journey:
-    segments = [_segment(segment) for segment in leg.segments]
+def _journey(leg: SkyscannerLegModel, details: dict[str, tuple[str | None, SegmentAmenities | None]] | None = None) -> Journey:
+    segments = [_segment(segment, details) for segment in leg.segments]
     return Journey(
         departure_airport=segments[0].departure_airport,
         arrival_airport=segments[-1].arrival_airport,
@@ -526,12 +558,13 @@ def _route_fields(
     legs: list[SkyscannerLeg],
     conditions: SkyscannerFlightConditions,
     shared: dict[str, object],
+    details: dict[str, tuple[str | None, SegmentAmenities | None]] | None = None,
 ) -> dict[str, object]:
     """가격과 상관없이 항공권 자체로 정해지는 키 (ID·여정·셀프 환승)."""
     return {
         **shared,
         'id': flight_id(legs, conditions, result.id),
-        'journeys': [_journey(leg) for leg in result.legs],
+        'journeys': [_journey(leg, details) for leg in result.legs],
         'baggage_included': None,
         'self_transfer': result.is_self_transfer,
     }
@@ -1001,6 +1034,11 @@ def _has_sonar_options(sonar: SkyscannerSonarItineraryDetailsV3ResponseModel) ->
     return sonar.itinerary is not None and bool(sonar.itinerary.pricing_options)
 
 
+def _has_sonar_legs(sonar: SkyscannerSonarItineraryDetailsV3ResponseModel) -> bool:
+    """응답이 구간 정보(`itinerary.legs`)를 비지 않게 담고 있는지."""
+    return sonar.itinerary is not None and bool(sonar.itinerary.legs)
+
+
 def _run_sonar(
     client: SkyscannerClient,
     legs: list[SkyscannerLeg],
@@ -1008,7 +1046,7 @@ def _run_sonar(
     itinerary_id: str,
     session_id: str | None,
     value: str,
-) -> tuple[SkyscannerSonarItineraryDetailsV3ResponseModel, bool, BaenggipyoError | httpx.HTTPError | None]:
+) -> tuple[SkyscannerSonarItineraryDetailsV3ResponseModel, bool, BaenggipyoError | httpx.HTTPError | None, SkyscannerSonarItineraryDetailsV3ResponseModel | None]:
     """항공권의 판매처 운임을 웹 상세 화면처럼 받는다 (상세 1회 + 완료 표시가 올 때까지 폴링).
 
     첫 상세 요청이 실패하거나 요청 제한에 걸리면 받은 것이 없어 에러로 올린다. 폴링이 요청 제한(슬롯이 시간 상한 안에 없는 경우 포함)에 걸리거나
@@ -1023,7 +1061,8 @@ def _run_sonar(
         value: 사용자가 넣은 항공권 ID (에러 문구에 쓴다. `itinerary_id` 는 내부 ID 라 쓰지 않는다).
 
     Returns:
-        tuple[응답, 완료 여부, 멈춘 까닭]: 멈춘 까닭은 요청 제한(`RateLimitedError`), 세션 ID 없음(`PARSE_ERROR`), `itinerary` null 만 이어짐(`SearchIncompleteError`),
+        tuple[응답, 완료 여부, 멈춘 까닭, 구간 응답]: 구간 응답은 `itinerary.legs` 가 비지 않은 마지막 응답이다 (기종·기내 정보를 읽는다. 운임이 든 응답이 구간을 비워도
+            앞 응답에서 읽도록 따로 든다. 한 번도 없으면 None). 멈춘 까닭은 요청 제한(`RateLimitedError`), 세션 ID 없음(`PARSE_ERROR`), `itinerary` null 만 이어짐(`SearchIncompleteError`),
             폴링 요청 실패(`httpx.HTTPError`, 서버 오류 재시도 끝·전송 오류)일 때 있고, 시간 상한에 닿았거나 끝까지 받았으면 None 이다.
     """
     # 앞 응답의 값(세션 ID)으로 만드는 요청이라 검증 실패는 입력 오류(INVALID_ARGUMENT)가 아니다
@@ -1033,6 +1072,7 @@ def _run_sonar(
     # 리뷰 수정 (2026-11-29): 뒤 응답이 null·빈 운임이어도 받은 운임을 버리지 않는다 (review-checklist correctness-1). 완료 여부·멈춘 까닭은 마지막 응답·상황으로 정한다
     # 운임 목록이 비지 않은 새 응답은 그 운임이 모두 가격 없음이어도 이긴다 (같은 판매처 목록에 대한 서버의 새 판단으로 본다. 가격 있음 판정은 `_sonar_offers` 한 곳에만 둔다)
     kept = response if _has_sonar_options(response) else None
+    legged = response if _has_sonar_legs(response) else None
     seen_itinerary = response.itinerary is not None
     # 시간은 첫 응답을 받은 뒤부터 잰다. 요청 제한 훅이 첫 요청 앞에서 슬롯을 기다린 시간이 폴링 시간을 깎지 않게 한다
     started = time.monotonic()
@@ -1043,7 +1083,7 @@ def _run_sonar(
         # `itinerary` 를 받은 적이 없을 때만 null 이 이어진 수를 센다
         missing = 0 if seen_itinerary or response.itinerary is not None else missing + 1
         if missing >= SONAR_MISSING_RESPONSES:
-            return kept or response, False, SearchIncompleteError('skyscanner', value, 'naver', stage=SONAR_STAGE, why=SONAR_MISSING_WHY)
+            return kept or response, False, SearchIncompleteError('skyscanner', value, 'naver', stage=SONAR_STAGE, why=SONAR_MISSING_WHY), legged
         booking_session_id = response.booking_session_id or booking_session_id
         if not booking_session_id:
             return kept or response, False, BaenggipyoError(
@@ -1051,16 +1091,16 @@ def _run_sonar(
                 message='스카이스캐너 판매처 가격 응답에 세션 ID 가 없어 갱신을 이어서 묻지 못했습니다',
                 hint='비공식 API 응답 형식이 바뀌었을 수 있습니다. 다른 소스를 쓰세요',
                 details={'reason': 'SESSION_ID_MISSING'},
-            )
+            ), legged
         wait = poll_wait_seconds(polls)
         if time.monotonic() - started + wait > SONAR_POLL_SECONDS:
-            return kept or response, False, None
+            return kept or response, False, None, legged
         time.sleep(wait)
         # 슬롯은 시간 상한 안의 것만 잡는다 (`run_search` 와 같은 판정). 받은 응답을 잃지 않으려고 폴링 요청 전에 예약한다
         try:
             client.rate_limiter.reserve_ahead(within=max(0.0, SONAR_POLL_SECONDS - (time.monotonic() - started)))
         except RateLimitedError as exc:
-            return kept or response, False, exc
+            return kept or response, False, exc, legged
         with built_from_response('스카이스캐너 판매처 가격 폴링'):
             poll = SkyscannerSonarItineraryDetailsPollV3RequestPayloadModel(itinerary_id=itinerary_id, booking_session_id=booking_session_id)
         polls += 1
@@ -1070,11 +1110,13 @@ def _run_sonar(
         try:
             response = client.run_request_sonar_itinerary_details_poll_v3(poll)
         except (RateLimitedError, httpx.HTTPError) as exc:
-            return kept or response, False, exc
+            return kept or response, False, exc, legged
         seen_itinerary = seen_itinerary or response.itinerary is not None
         if _has_sonar_options(response):
             kept = response
-    return kept or response, True, None
+        if _has_sonar_legs(response):
+            legged = response
+    return kept or response, True, None, legged
 
 
 def _sonar_offers(
@@ -1181,7 +1223,8 @@ def get_flight(
 ) -> tuple[SkyscannerItineraryDetail, list[str]]:
     """항공권 하나의 판매처별 가격과 예약 링크. 같은 조건으로 다시 검색해 찾고(검색 1회 + 폴링), 판매처 가격은 웹 상세 화면처럼 sonar 로 받는다(상세 1회 + 폴링).
 
-    여정·셀프 환승 여부는 검색 결과의 항공권에서, 판매처 운임과 대표 가격(`total_price_krw`·`price_per_adult_krw`·`cheapest_seller`·`seller_count`)은 sonar 에서 받는다.
+    여정·셀프 환승 여부는 검색 결과의 항공권에서, 판매처 운임과 대표 가격(`total_price_krw`·`price_per_adult_krw`·`cheapest_seller`·`seller_count`),
+    구간별 기종(`aircraft`)·기내 정보(`amenities`)도 sonar 에서 받는다.
     그래서 `search flights` 와 같은 때 불러도 가격·판매처 수가 다를 수 있다 (웹도 목록과 상세 화면이 따로 받는다).
     `url_limit` 을 주면 앞의 그만큼 운임에만 예약 링크를 붙인다 (`shown_offers`).
 
@@ -1210,7 +1253,7 @@ def get_flight(
         raise fare_missing_error('skyscanner', value, cut_short=not completed, reason='NOT_IN_RESULTS', alternative='naver')
     # 큰 검색 응답은 수백 MB 라 판매처 가격 폴링 동안 들고 있지 않는다
     del response, found
-    sonar, sonar_completed, sonar_stopped = _run_sonar(client, legs, conditions, itinerary_id, session_id, value)
+    sonar, sonar_completed, sonar_stopped, sonar_legs = _run_sonar(client, legs, conditions, itinerary_id, session_id, value)
     groups, unpriced, unreadable, pending = _sonar_offers(result, sonar, conditions)
     if not groups:
         # 가격 있는 판매처 운임을 하나도 받지 못했다. 멈춘 까닭(요청 제한·세션 ID 없음·null 이 이어짐·폴링 실패)이 있으면 그 에러로 내고,
@@ -1255,7 +1298,7 @@ def get_flight(
     cheapest_total, cheapest_rows, _ = groups[0]
     # 대표 가격과 판매처는 sonar 가 준 원래 판매처 첫 운임이다 (웹 맨 윗줄. 실측에서는 가장 싼 운임. 모두 연결 운임이면 첫 연결 운임)
     fields = {
-        **_route_fields(result, legs=legs, conditions=conditions, shared=_shared_fields(legs, conditions)),
+        **_route_fields(result, legs=legs, conditions=conditions, shared=_shared_fields(legs, conditions), details=_sonar_segment_details(sonar_legs)),
         **_price_fields(
             cheapest_total,
             conditions,
