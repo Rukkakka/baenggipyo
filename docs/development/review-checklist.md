@@ -53,7 +53,7 @@
    (지우기만 한 줄도).
 8. **실패·취소 경로 (주로 `core/`).** 예외·Ctrl+C·다른 프로세스와 겹칠 때 잠금·상태 파일을 정리하는가, 다른 프로세스가 새로 쓴 파일을
    덮지 않는가, 잠깐의 실패에 오래 남는 상태를 만들지 않는가. 우리 프로세스가 끝난 뒤에도 자식 프로세스(Chromium)가 닫히며 파일을 다시 쓸 수 있어 프로세스 안
-   정리(`finally`·`atexit`)만으로는 임시 폴더가 남을 수 있다. 확인: 실제로 Ctrl+C 로 끊고 몇 초 뒤 남은 폴더를 센다. 예: `core/browser.py:662`
+   정리(`finally`·`atexit`)만으로는 임시 폴더가 남을 수 있다. 확인: 실제로 Ctrl+C 로 끊고 몇 초 뒤 남은 폴더를 센다. 예: `core/browser/profile.py:111`
    `_sweep_temp_profiles` (그때 `atexit` 로 지운 임시 기록 폴더를 Chromium 이 다시 만들어 다음 명령이 치우게 했다, 2026-11-24 리뷰).
    언제: `core/` 의 `try`·`except`·`finally`·잠금·파일 쓰기를 바꾼 diff.
 9. **공백뿐이거나 앞뒤 공백이 붙은 사용자 입력.** 앞뒤 공백을 떼지 않으면 이름 비교(`==`·`endswith`)가 어긋나 맞는 후보를 못 찾는다.
@@ -98,7 +98,7 @@
     goto 를 `net::ERR_HTTP_RESPONSE_CODE_FAILURE` 로 실패시켜 응답을 돌려주지 않는다. 확인: 가짜 첫 화면이 `Content-Length: 0` 으로 403·429·503 을 주게 하고
     에러 종류·쿨다운과 함께 닫은 뒤 쿠키 파일·기록 폴더가 지워졌는지도 본문이 있는 경우와 비교한다 (`scripts/ci/browser_check.py` 16번이
     이 경우를 본다. 정리는 에러 판정이 맞아도 따로 빠질 수 있다: 그 갈래에서 컨텍스트를 두기 전에 `_close` 를 불러 거부된 쿠키·기록 폴더가
-    남았다, 2026-11-24 두 번째 리뷰). 예: `core/browser.py:1960` `_launch` 의 except 갈래(`HTTP_RESPONSE_CODE_NET_ERROR`) (그때 연결 오류로 보고
+    남았다, 2026-11-24 두 번째 리뷰). 예: `core/browser/transport.py:522` `_launch` 의 except 갈래(`HTTP_RESPONSE_CODE_NET_ERROR`) (그때 연결 오류로 보고
     재시도한 뒤 `NETWORK_ERROR` 로 냈고 쿨다운·차단 판정이 빠졌다, 2026-11-24 리뷰). 언제: 첫 화면 문서 상태로 판정하는 코드나 `goto`·`_entry_error` 의 예외 처리를 바꾼 diff.
 18. **ID 한 칸이 검색 조건과 항목 속성을 겸하지 않는가.** ID 에 담은 검색 조건으로 두 ID 가 같은 검색인지 가리거나 다시 찾을 때, 그 칸을 항목마다 다른 값(그 편의
     좌석 등급 등)으로 채우면 같은 검색의 두 항목이 다른 검색으로 갈린다. 조건 칸에는 검색에 쓴 값을, 항목의 속성은 따로 둔다. 예: `providers/naver/service/domestic.py`
@@ -144,7 +144,7 @@
    (2026-12-12 리뷰, `explore` 의 테마 판정 못 함 + `--continent` 과 같은 모양). 언제: 한 결과에 안내를 붙이는 갈래가 둘 이상인 함수를 바꾼 diff.
 4. **에러 code·hint 가 원인과 맞는가.** 응답 5xx 를 "스펙 변경" 으로, 형식 오류 400 을 "없는 ID" 로, 정상 0건을 에러로 알리지 않는가.
    감시·에이전트가 hint 문구가 아니라 `code`·`reason` 같은 필드로 가르는가. hint 가 권하는 행동이 그 원인에서 소용 있는가. 예:
-   `core/ratelimit.py:91-105` `StateDirError` (그때 상태 폴더에 못 쓰면 `INTERNAL_ERROR` 에 "다른 소스를 쓰라" 는 hint 가 나왔다. 두 소스가 같은
+   `core/state.py:22` `StateDirError` (그때 상태 폴더에 못 쓰면 `INTERNAL_ERROR` 에 "다른 소스를 쓰라" 는 hint 가 나왔다. 두 소스가 같은
    폴더를 써 다른 소스도 같이 실패하므로 소용없었다. 지금은 `BAENGGIPYO_STATE_DIR` 로 쓸 수 있는 경로를 주라고 안내한다, 2026-11-01).
    같은 `code`·`status` 가 다른 원인(API 응답과 첫 화면 문서)에서 나오면 매일 감시 `_is_unknown` 이 hint 와 같은 판정(사이트 장애면 확인 못 함)을
    내릴 수 있게 원인을 가르는 필드(`entry_page`, `reason`)가 있는지도 본다 (`scripts/monitor/api_check.py:135` `_is_unknown`, 그때 첫 화면 500 은
@@ -187,19 +187,19 @@
     None 일 수 있는 값을 넣거나 `emit_error`·`handle_errors` 를 고칠 때.
 14. **요약 출력에서 뺀 키가 사실을 지우지 않는가.** `--brief` 가 `brief_omitted_fields` 로 키를 빼도, 그 키가 알려 주던 사실은 다른 칸에 남아야 한다
     ([요약](output-contract.md#요약---brief)). 확인: 요약에서 빼는 키마다 그 키가 없으면 잃는 사실이 다른 칸에 남는지, 같은 항공권을 `--brief`·`--full`
-    로 불러 견준다. 예: `core/flight.py:514` `Segment.brief_omitted_fields` (그때 구간 공항을 요약에서 빼, 공항을 옮겨 갈아탈 때 도착 공항과 다음 편의
+    로 불러 견준다. 예: `core/flight.py:392` `Segment.brief_omitted_fields` (그때 구간 공항을 요약에서 빼, 공항을 옮겨 갈아탈 때 도착 공항과 다음 편의
     출발 공항이 다르다는 사실이 사라졌다. 지금은 `Journey.restore_brief` 가 바뀌는 두 끝만 되돌린다, 2026-11-01).
     언제: `brief_omitted_fields` 에 키를 더하거나 요약 출력의 모양을 바꾼 diff.
 15. **사이트가 준 주소를 출력에 그대로 싣지 않는다.** 에러 message·hint·details·`--verbose` 로그에 사이트가 준 주소(`page.url`, 리다이렉트 주소, `response.url`)를 넣으면
     로그인·보안 확인 화면의 쿼리·경로에 실린 토큰이 나간다 ([내보내지 않는 정보](output-contract.md#내보내지-않는-정보)). 출처만 싣는다. 확인: 가짜 첫 화면이 다른 출처의
-    `?token=secret` 주소로 302 하게 하고 에러 JSON 을 본다. 예: `core/browser.py:1509` `finish_entry` 다른 출처 갈래 (그때 `?token=…` 이 message 에 그대로 나갔다, 2026-11-24 리뷰).
+    `?token=secret` 주소로 302 하게 하고 에러 JSON 을 본다. 예: `core/browser/session.py:371` `finish_entry` 다른 출처 갈래 (그때 `?token=…` 이 message 에 그대로 나갔다, 2026-11-24 리뷰).
     언제: `page.url`·`response.url`·리다이렉트 주소를 문자열에 넣는 `+` 줄.
 16. **에러에 싣는 응답 본문의 비밀 값을 글 모양마다 가리는가.** 4xx·5xx 본문을 에러 message 에 실을 때(`_body_preview`) JSON 으로 읽히는 본문은
     키로 가리지만(`_redact_json`), 그 밖의 본문은 `SENSITIVE_TEXT_PATTERN` 하나가 가린다. 키 뒤 따옴표만 건너뛰면 HTML 스크립트의 JS 문자열 안
     JSON(`"{\"token\":\"…\"}"`)은 역슬래시에서 멈춰 값을 못 가리고, `Authorization: Bearer …` 는 `Bearer` 만 가려 그 뒤 값이 나가며, 값을 공백에서
     끊으면 `Cookie: a=…; b=…` 의 두 번째 쿠키부터 나간다 ([내보내지 않는 정보](output-contract.md#내보내지-않는-정보)). 확인: `{"accessToken":"X"}` 를 담은
     HTML, `"{\"token\":\"X\"}"` 를 담은 HTML, `Authorization: Bearer X`, `Cookie: a=1; b=X`, `token=X` 를 본문으로 준 500 응답에 `raise_for_status` 를 불러
-    message 에 `X` 가 남지 않는지 본다. 예: `core/http.py:95` `SENSITIVE_TEXT_PATTERN`·`COOKIE_TEXT_PATTERN` (그때 따옴표 친 키만 가리고 뒤의 세 꼴은 값이
+    message 에 `X` 가 남지 않는지 본다. 예: `core/http/errors.py:40` `SENSITIVE_TEXT_PATTERN`·`COOKIE_TEXT_PATTERN` (그때 따옴표 친 키만 가리고 뒤의 세 꼴은 값이
     그대로 나갔다. 지금은 `\"`·인증 방식 낱말을 건너뛰고 쿠키 줄은 줄 끝까지 가린다, 2026-11-24).
     언제: `SENSITIVE_*` 패턴·`_redact_*`·`_body_preview` 를 바꾼 diff, 서버가 준 글자를 에러 message·로그에 새로 싣는 `+` 줄.
 17. **같은 이름의 출력 칸을 명령마다 다른 서버 값으로 채우면 뜻이 같은가.** 한 명령은 응답을 세어 만들고 다른 명령은 서버가 준 요약 값을 그대로
@@ -241,7 +241,7 @@
 4. **요청 전에 막을 수 있는 입력.** 결과와 상관없이 막힐 입력을 요청 뒤에 막지 않는가 (이름 모양으로 짐작해야만 막을 수 있으면 아래 "지적하지
    말 것" 3). 언제: 입력 검사·에러를 요청 뒤에 두는 `+` 줄.
 5. **요청 제한 훅을 거치지 않는 요청과 서버 신호 (`core/`).** 폴링으로 다시 묻는 요청·redirect 도 훅을 거치는가, `Retry-After` 보다 짧게 쉬지
-   않는가, 429 뒤에 같은 요청을 곧바로 쏟지 않는가. 브라우저 첫 화면이 스스로 보내는 요청은 transport 가 `RateLimiter.record` 로 센다 (소스마다 끌 수 있고 스카이스캐너는 끈다). 언제: `core/http.py`·`core/ratelimit.py`·`core/browser.py`·소스 `api/client.py` 를 바꾼 diff.
+   않는가, 429 뒤에 같은 요청을 곧바로 쏟지 않는가. 브라우저 첫 화면이 스스로 보내는 요청은 transport 가 `RateLimiter.record` 로 센다 (소스마다 끌 수 있고 스카이스캐너는 끈다). 언제: `core/http/`·`core/ratelimit.py`·`core/state.py`·`core/browser/`·소스 `api/client.py` 를 바꾼 diff.
 
 ## `design` 구조·중복·단순화
 
@@ -256,6 +256,10 @@
 4. **따로 도는 CI 단계가 지키는 파일.** 그 단계도 통과하는가. 확인: `docs/llm.md` 나 `guide` 출력 코드를 바꿨으면 `.github/workflows/ci.yml` 의
    `docs/llm.md` 200줄 검사와 `guide` 세 출력(`guide`·`guide naver`·`guide skyscanner`)을 이어 문서와 비교하는 단계를 대 본다. 언제:
    `docs/llm.md`·`cli/app.py` 의 `guide` 를 바꾼 diff.
+5. **모듈을 나누거나 옮겨도 옛 경로의 바깥 이름이 남는가.** 패키지 `__init__.py` 가 그 패키지 밖에서 쓰던 이름(특히 파이썬 사용자에게 잡으라고 안내한
+   예외)을 같은 묶음끼리 빠짐없이 다시 내보내는가. 확인: 옛 파일(`git show HEAD:<경로>`)의 공개 이름마다 `from <옛 모듈> import <이름>` 을 새 인터프리터에서
+   불러 본다. 예: `core/browser/__init__.py` (그때 `CorsBlockedError` 는 내보내고 `BrowserUnavailableError`·`EntryConnectError` 는 빠졌다, 2026-12-16 리뷰).
+   언제: 파일을 패키지로 나누거나 함수를 다른 모듈로 옮긴 diff.
 
 ## `convention` 규약 위반
 

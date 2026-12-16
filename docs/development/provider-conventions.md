@@ -143,14 +143,14 @@ def run_request_flights_search_v1(
 ```
 
 - **재시도.** 조회 전용이면 POST 라도 `should_retry_idempotent` (5xx/429 + 전송 오류 중 다시 보내면 나을 수 있는 것). 전송 오류는
-  `core.http.RETRYABLE_TRANSPORT_ERRORS`(timeout·연결 오류·원격 프로토콜 오류)만 다시 보낸다. 브라우저 transport 의 CORS 막힘·프록시 오류·인증서 오류는 다시 보내도 같아
+  `core.http.retry.RETRYABLE_TRANSPORT_ERRORS`(timeout·연결 오류·원격 프로토콜 오류)만 다시 보낸다. 브라우저 transport 의 CORS 막힘·프록시 오류·인증서 오류는 다시 보내도 같아
   재시도하지 않으므로, 소스 전용 술어도 전송 오류를 `httpx.TransportError` 통째가 아니라 이 목록으로 가른다.
   소스 전용 술어가 상태 코드에 소스 고유 뜻을 붙이면(스카이스캐너의 "API 응답 500 은 재시도하지 않는다") 첫 화면 단계 에러(`EntryOpenError`)는
   빼고 판정한다. 첫 화면 문서의 5xx 는 사이트 장애다 (`should_retry_skyscanner`).
   baenggipyo 에는 조회만 있고 상태를 바꾸는 호출(예약·결제)은 넣지 않으므로 그런 호출용 재시도 술어도 두지 않는다. 429 가 봇 차단이라
   재시도하면 안 되는 소스는 소스 전용 술어를 두고 그 소스 개발 가이드에 적는다 (네이버의
   `should_retry_naver` 처럼).
-- **`raise_for_status`** 는 httpx 메서드가 아니라 `core.http.raise_for_status` 를 쓴다. 비공식 API 는
+- **`raise_for_status`** 는 httpx 메서드가 아니라 `core.http.errors.raise_for_status` 를 쓴다. 비공식 API 는
   거절 사유를 본문에만 담으므로 본문을 잘라(민감 키는 가림) 예외 메시지에 붙인다.
 - **직렬화.** 쿼리는 `model_dump(by_alias=True, exclude_none=True)`, 본문은 `json=` 으로 같은 값을 넘긴다.
 - **해석하지 않는다.** 메서드는 검증된 응답 모델을 그대로 돌려준다. 200 안의 실패(GraphQL `errors` 등)도 여기서

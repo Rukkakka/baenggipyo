@@ -55,7 +55,7 @@
   마지막 이벤트만 쓰면 된다. 편도 ICN→NRT 9초, 왕복 SEL↔TYO 17초.
 - **스트림은 끝까지 읽어야 한다.** 첫 이벤트만 받고 끊으면 서버가 검색을 버려, 바로 뒤 캐시 조회가 `isExpired: true` 다.
   이벤트 간격은 길어야 5초였다 (ICN→NRT 20곳, 2026-10-11). 그래도 다음 이벤트가 읽기 시간 상한(client `timeout` 20초) 안에 오지 않거나
-  전체 60초가 지나면 받은 마지막 이벤트로 끝내고(`isCompleted: false`) `notes` 로 알린다 (`core/browser.py` 의 `FETCH_SCRIPT`). 60초는 스트림이 열린 뒤, 곧 응답 헤더가 브라우저에 온
+  전체 60초가 지나면 받은 마지막 이벤트로 끝내고(`isCompleted: false`) `notes` 로 알린다 (`core/browser/fetch.py` 의 `FETCH_SCRIPT`). 60초는 스트림이 열린 뒤, 곧 응답 헤더가 브라우저에 온
   때부터 잰다.
   요청 제한 훅이 슬롯을 기다린 시간까지 세면 앞 명령 때문에 검색이 잘린다 (2026-10-12 실측: 슬롯 대기 55초 뒤 ICN↔NRT 왕복이 판매처 12/20곳에서
   끊겼고, 고친 뒤 같은 조건에서 끝까지 받았다).
@@ -249,7 +249,7 @@ GraphQL `autocompleteLocations(airportOnly: Boolean!, query: String!)`. 결과�
 
 - **공항 해석** (`service/airport.py` `resolve_locations`): 3글자 코드는 같은 코드의 공항을 먼저(`ICN`·`BKK`), 없으면 도시(`SEL`·`TYO`·`OSA`)를
   고른다. 자동완성은 코드를 넣으면 같은 코드의 도시·공항을 함께 준다 ('ICN' → 도시 ICN + 공항 ICN, 'BKK' → 도시 BKK(BKK·DMK) + 공항 BKK·DMK).
-  이름은 이름이 똑같은 도시, 없으면 공항, 후보가 하나뿐이면 그것을 쓰고 아니면 `AIRPORT_AMBIGUOUS` (두 소스 공통 `core.flight.pick_place`). 국내선 판정도 자동완성의 `isDomestic` 으로 한다.
+  이름은 이름이 똑같은 도시, 없으면 공항, 후보가 하나뿐이면 그것을 쓰고 아니면 `AIRPORT_AMBIGUOUS` (두 소스 공통 `core.place.pick_place`). 국내선 판정도 자동완성의 `isDomestic` 으로 한다.
   고른 도시의 `airports` 가 하나뿐이면 그 공항 후보로 찾는다 (`_only_airport`). '인천' 은 도시 `ICN`(airports `[ICN]`)인데 도시로 찾으면 서버가 김포 출발까지
   준다 (2026-10-23 인천→오사카 왕복 20건 중 김포 출발 피치항공 4건, 공항 `ICN` 으로는 0건). '인천 출발' 을 찾는데 김포 편이 섞인다.
   '김포'(도시 `GMP`, airports `[GMP]`)는 거꾸로 인천 출발이 섞인다 (2026-10-24 김포→오사카 편도 50건 중 인천 출발 34건·앞 5건 중 4건, 공항 `GMP` 로는

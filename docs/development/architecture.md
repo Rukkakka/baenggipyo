@@ -13,8 +13,8 @@ cli/                 Typer 명령. 인자 검증 → service 호출 → emit / h
  └─ providers/<source>/service/     여러 엔드포인트를 묶어 공통 항공권 모델로 정규화 (기능별 모듈)
      └─ providers/<source>/api/        소스 API 그대로: client.py (엔드포인트 하나 = 메서드 하나, run_request_*),
                                         request/·response/ 모델
-         └─ core/http.py BaseHTTPClient   httpx 클라이언트 + 요청 제한 훅 + 브라우저 설정
-             └─ core/browser.py BrowserTransport   요청을 사이트 첫 화면을 연 Chromium 안의 fetch 로 보낸다
+         └─ core/http/client.py BaseHTTPClient   httpx 클라이언트 + 요청 제한 훅 + 브라우저 설정
+             └─ core/browser/ BrowserTransport   요청을 사이트 첫 화면을 연 Chromium 안의 fetch 로 보낸다
 ```
 
 각 계층은 아래 계층만 안다. 새 소스를 추가하면 `cli/app.py` 의 `limits` 명령 client 목록도 함께 고친다.
@@ -33,7 +33,7 @@ cli/                 Typer 명령. 인자 검증 → service 호출 → emit / h
 
 ## BaseHTTPClient
 
-`core/http.py` 의 `BaseHTTPClient(BaseModel, ABC)` 가 모든 provider client 의 기반이다.
+`core/http/client.py` 의 `BaseHTTPClient(BaseModel, ABC)` 가 모든 provider client 의 기반이다.
 pydantic 모델이 **검증된 설정 객체**이자 **httpx 클라이언트 팩토리** 역할을 함께 한다.
 
 - 공통 필드: `url_schema`, `verify`, `proxy`, `timeout`, `rate_limit`.
@@ -51,7 +51,7 @@ pydantic 모델이 **검증된 설정 객체**이자 **httpx 클라이언트 팩
 
 ## 브라우저 요청
 
-`core/browser.py`. 모든 요청을 httpx 의 네트워크 계층이 아니라 **사이트 첫 화면을 연 Chromium(scrapling `StealthySession`, patchright) 안의 `fetch`** 로
+`core/browser/`(진입점 `transport.py`). 모든 요청을 httpx 의 네트워크 계층이 아니라 **사이트 첫 화면을 연 Chromium(scrapling `StealthySession`, patchright) 안의 `fetch`** 로
 보낸다. 사이트가 요청을 사람이 연 브라우저의 것인지 보고 막기도 해서, 첫 화면을 실제로 열어 사이트 JS 가 심은 쿠키·페이지 주소(Referer)·UA·`sec-ch-ua`·
 TLS·HTTP/2 지문을 일반 Chrome 과 같게 붙여 보낸다. scrapling 은 그 위에 사이트 JS 의 봇 검사에 걸리는 흔적(`navigator.webdriver` 등)을 감춘다.
 
@@ -92,7 +92,7 @@ TLS·HTTP/2 지문을 일반 Chrome 과 같게 붙여 보낸다. scrapling 은 �
 - **`fetch` 의 `credentials` (`browser_fetch_credentials`).** `'same-origin'`(기본)은 첫 화면과 같은 출처에만 쿠키를 싣는다. API 가 첫 화면과 다른 출처이고 웹이 쿠키를 싣는 소스는
   `'include'` 로 둔다. 그 서버가 사전 요청에 `Access-Control-Allow-Credentials: true` 와 첫 화면 출처를 답해야 한다 (`Allow-Origin: *` 이면 브라우저가 거절한다).
 - **응답 받기.** redirect 는 브라우저 안에서 따라간다. 본문이 1MB 를 넘으면 브라우저 안에 두었다가 1MB 씩 나눠 읽는다 (patchright 가 큰 evaluate 결과를 넘기는 시간이 크기보다 훨씬 빨리
-  늘어서다). `timeout` 은 응답 헤더가 올 때까지와 본문 조각 사이 간격에 적용한다. CORS 로 막혀 `fetch` 가 이유 없이 실패하면 CDP 네트워크 이벤트(`_BlockedResponses`)로 상태를 알아내
+  늘어서다). `timeout` 은 응답 헤더가 올 때까지와 본문 조각 사이 간격에 적용한다. CORS 로 막혀 `fetch` 가 이유 없이 실패하면 CDP 네트워크 이벤트(`core/browser/fetch.py` 의 `BlockedResponses`)로 상태를 알아내
   3xx·4xx·5xx 는 상태로 돌려주고(429 쿨다운이 걸린다), 2xx 인데 CORS 허용이 없거나 사전 요청이 거절됐으면 `CorsBlockedError` 다.
 - **스트림 모드.** 요청 extension `STREAM_SECONDS_EXTENSION`(초)이 있으면 2xx 본문(SSE)을 브라우저 안에서 줄 단위로 읽어 **마지막 `data:` 줄 하나만** 돌려준다. 이벤트마다 그때까지의 결과
   전체를 다시 보내는 스트림은 앞 이벤트를 버려도 되는데 파이썬으로 받으면 모두 옮겨야 해서다. 마감은 응답 헤더가 온 때부터 재고, 줄 사이 `timeout` 안에 다음 조각이 없으면 받은 마지막
@@ -124,7 +124,7 @@ TLS·HTTP/2 지문을 일반 Chrome 과 같게 붙여 보낸다. scrapling 은 �
 
 ## 요청 제한
 
-`core/ratelimit.py`. 비공식 API 가 봇 차단(429)을 걸기 때문에, **같은 소스를 쓰는 모든
+`core/ratelimit.py`(상태 폴더는 `core/state.py`). 비공식 API 가 봇 차단(429)을 걸기 때문에, **같은 소스를 쓰는 모든
 baenggipyo 프로세스가 하나의 상태 파일을 공유**한다. LLM 이 명령을 연달아 실행해도 간격이 지켜진다.
 
 - 상태 파일: `<state_dir>/ratelimit/<source>.json`. `state_dir` 은

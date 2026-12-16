@@ -81,7 +81,7 @@ PR 템플릿의 `변경 종류` 도 같은 다섯 이름을 쓴다. PR 이 닫�
 - 의존성을 바꿨다면 `pyproject.toml` 에 반영했고, 범위는 기존 항목처럼 상한을 둔다
   (`'httpx>=0.28,<0.29'`). 예외는 scrapling 이 하한만 두어 그대로 옮긴 항목(`curl_cffi` 등)이다. 상한을 두면 scrapling 이 하한을 올릴 때 함께 설치할 수 없게 되므로
   scrapling 자체의 상한(`<0.6`)으로 묶고, 올릴 때 그 목록을 다시 확인한다 (`pyproject.toml` 주석).
-- 브라우저 계층(`core/browser.py`·`http.py`·`ratelimit.py`)이나 `cli/app.py` 를 바꿨다면 `scripts/ci/browser_check.py` 를 로컬에서 돌렸다
+- 브라우저 계층(`core/browser/`·`core/http/`·`core/ratelimit.py`·`core/state.py`)이나 `cli/app.py` 를 바꿨다면 `scripts/ci/browser_check.py` 를 로컬에서 돌렸다
   ([브라우저 확인](README.md#브라우저-확인-ci)).
 
 PR 을 열면 [CI](../../.github/workflows/ci.yml) 가 `ruff check`·`mypy`·전체 `pytest`(Ubuntu·macOS·Windows ×
