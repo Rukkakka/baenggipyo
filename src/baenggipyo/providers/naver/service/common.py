@@ -25,7 +25,7 @@ from baenggipyo.core.flight import (
     TripType,
 )
 from baenggipyo.core.flight import trip_type_of as route_trip_type
-from baenggipyo.core.ratelimit import (
+from baenggipyo.core.state import (
     state_dir,
     write_json_atomic,
 )

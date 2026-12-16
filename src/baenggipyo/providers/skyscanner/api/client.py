@@ -20,12 +20,16 @@ from tenacity import (
 )
 
 from baenggipyo.core.browser import EntryOpenError
-from baenggipyo.core.http import (
-    LOG_PATH_EXTENSION,
+from baenggipyo.core.http.client import (
     BaseHTTPClient,
     create_base_url,
-    log_retry_before_sleep,
+)
+from baenggipyo.core.http.errors import (
+    LOG_PATH_EXTENSION,
     raise_for_status,
+)
+from baenggipyo.core.http.retry import (
+    log_retry_before_sleep,
     should_retry_idempotent,
     wait_retry_after,
 )
@@ -176,7 +180,7 @@ class SkyscannerClient(BaseHTTPClient):
 
     @property
     def base_header(self) -> dict[str, str]:
-        # 브라우저가 연 홈에서 보내므로 UA·Origin·Referer·쿠키·언어는 브라우저가 붙인다 (`core/browser.py`)
+        # 브라우저가 연 홈에서 보내므로 UA·Origin·Referer·쿠키·언어는 브라우저가 붙인다 (`core/browser/fetch.py` 의 `BROWSER_OWNED_HEADERS`)
         return {
             'Accept': 'application/json',
         }

@@ -13,7 +13,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   (없는 옵션, 잘못된 값, 인자 누락)도 마찬가지다. 이를 위해 `run()` 이 Typer 를
   `standalone_mode=False` 로 돌려 Click 예외를 직접 잡는다.
 - 로그(`--verbose`)는 `logging` 으로 stderr 에 나간다. 기본 레벨은 ERROR. 요청 한 줄 로그는 요청 제한 훅(`rate_limit_hooks`)이 쿼리를 떼고
-  경로의 세션 ID 를 자리표시자로 바꾼 주소로 남긴다 (`baenggipyo.core.http`). httpx 자체 요청 로그는 주소를 그대로 찍어 끈다 (WARNING).
+  경로의 세션 ID 를 자리표시자로 바꾼 주소로 남긴다 (`baenggipyo.core.http.client`). httpx 자체 요청 로그는 주소를 그대로 찍어 끈다 (WARNING).
 - JSON 은 터미널이면 들여쓰기, 파이프면 한 줄. `--pretty/--compact` 로 강제한다. 터미널인지는 `cli/output.py` 의 `is_terminal` 로 보고,
   `BAENGGIPYO_PLAIN=1` 이면 터미널도 파이프로 본다 (도움말·에러 JSON 도 같다). 명령을 PTY 로 돌리는 에이전트에서 도움말이 3배, JSON 이 1.6배였고
   `NO_COLOR`·`TERM=dumb` 로는 거의 줄지 않았다 (2026-10-21).
@@ -31,7 +31,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   LLM 이 hint 를 보고 재시도·옵션 수정·소스 변경을 고르므로, 새 에러에는 구체적인 hint 를 단다.
 - 애플리케이션 에러는 `core.errors.BaenggipyoError` (또는 서브클래스)로 던진다. 추가 필드는 `details` 에
   넣으면 에러 JSON 에 평탄하게 실린다. 값 없음 규칙은 조회 결과와 같다: `details` 의 None 은 모름이라 `null` 로 실리고(위 예처럼 소스가
-  매진 사유를 알려 주지 않은 `FARE_UNAVAILABLE`), 해당 없는 값은 `details` 에 넣지 않는다. 예외는 브라우저 안에서 나는 두 갈래다. 하나는 transport 의 전송 오류(`CorsBlockedError`·`ProxyError`·`CertificateError`)로 httpx `TransportError` 다. 다른 하나는 첫 화면 단계 에러 `EntryConnectError`(httpx `ConnectError`, 재시도한다)와 `EntryStatusError`(httpx `HTTPStatusError`, `TransportError` 가 아니다)다. 재시도 술어가 원래 httpx 종류대로 다루고(재시도할 오류는 `RETRYABLE_TRANSPORT_ERRORS`) `handle_errors` 가 code·hint 를 붙이므로, 모두 `BaenggipyoError` 가 아니라 httpx 예외로 둔다 (`core/browser.py` `EntryOpenError` docstring).
+  매진 사유를 알려 주지 않은 `FARE_UNAVAILABLE`), 해당 없는 값은 `details` 에 넣지 않는다. 예외는 브라우저 안에서 나는 두 갈래다. 하나는 transport 의 전송 오류(`CorsBlockedError`·`ProxyError`·`CertificateError`)로 httpx `TransportError` 다. 다른 하나는 첫 화면 단계 에러 `EntryConnectError`(httpx `ConnectError`, 재시도한다)와 `EntryStatusError`(httpx `HTTPStatusError`, `TransportError` 가 아니다)다. 재시도 술어가 원래 httpx 종류대로 다루고(재시도할 오류는 `RETRYABLE_TRANSPORT_ERRORS`) `handle_errors` 가 code·hint 를 붙이므로, 모두 `BaenggipyoError` 가 아니라 httpx 예외로 둔다 (`core/browser/errors.py` `EntryOpenError` docstring).
 - 응답 형식이 어긋난 것(이벤트 없는 SSE 등)은 client 가 `ValueError` 로 던져 위 표대로 `PARSE_ERROR` 가 된다. client 는 응답 검증만
   하고 `BaenggipyoError` 변환은 service 가 하므로([계층](architecture.md#계층)) 규칙 위반이 아니다. 앞 응답의 값으로 만드는 요청 모델은
   `built_from_response()` 안에서 만들어, 검증이 실패해도 `INVALID_ARGUMENT` 가 아닌 `PARSE_ERROR` 로 낸다.
@@ -69,7 +69,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 ### 브라우저 에러
 
 모든 요청을 브라우저로 보내므로([브라우저 요청](architecture.md#브라우저-요청)) Chromium 을 띄우거나 사이트 첫 화면을 여는 단계에서 나는 에러가 있다. 구현은
-`core/browser.py`(`_launch_error`·`_entry_error`·`_BrowserState.finish_entry`)와 `cli/output.py`(`handle_errors`)다. message·hint 문구는 코드가 원문이다.
+`core/browser/errors.py`(`launch_error`)·`core/browser/transport.py`(`_entry_error`)·`core/browser/session.py`(`BrowserState.finish_entry`)와 `cli/output.py`(`handle_errors`)다. message·hint 문구는 코드가 원문이다.
 
 | code | 언제 | `details` 와 hint 의 요지 |
 | --- | --- | --- |
@@ -151,7 +151,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   소스 자체 코드는 이름을 달리한 키로 낸다. IATA 와 꼴이 비슷한 소스 코드를 `code` 에 두면 IATA 로 읽혀 검색에 그대로 들어간다. 규칙으로 IATA 를
   만들지도 않는다 (실측 예는 [스카이스캐너 어디든지](providers/skyscanner.md#어디든지)).
 - 입력에서도 대문자 4글자 코드는 IATA 가 아니라 찾지 않고 `AIRPORT_NOT_FOUND` 로 낸다. hint 에 비슷한 후보를 싣지 않는다. 입력만 보고 알 수 있어
-  자동완성 요청 전에 거른다 (`core.flight.check_place_inputs`).
+  자동완성 요청 전에 거른다 (`core.place.check_place_inputs`).
 
 ### 공통 출력 모델
 

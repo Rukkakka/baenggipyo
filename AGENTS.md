@@ -18,10 +18,13 @@ README 로고 `docs/logo.svg` 는 `scripts/logo/build_logo.py` 로 만든다. �
 | 경로 | 내용 |
 | --- | --- |
 | `cli/` | Typer 명령 (`limits`, `guide`, `install-browser`, `naver`/`skyscanner` 하위 명령), JSON·에러 출력 (`output.py`), 공용 옵션 별칭과 옵션 값 영어 별칭 (`options.py`) |
-| `core/http.py` | `BaseHTTPClient` — httpx 클라이언트 수명주기, 소스별 브라우저 설정(`browser_*` 클래스 변수)과 transport 만들기(`browser_transport()`), 재시도 술어(`RETRYABLE_TRANSPORT_ERRORS`), `raise_for_status` |
-| `core/browser.py` | `BrowserTransport` — httpx 요청을 사이트 첫 화면을 연 Chromium(scrapling) 안의 fetch 로 보낸다. 첫 화면 열기·준비 쿠키, 쿠키 남기기·브라우저 기록 폴더 이어 쓰기, 첫 화면 요청 세기, `install-browser`(`install_chromium`), 브라우저 전송 오류(`CorsBlockedError`·`CertificateError`·`BrowserUnavailableError`) |
-| `core/ratelimit.py` | 프로세스 간 공유 요청 제한 (`RateLimiter`, `RateLimitedError`), 상태 디렉터리(`state_dir`)와 그 안의 JSON 쓰기(`write_json_atomic`) |
-| `core/flight.py` | 항공권 검색 조건 베이스(`FlightConditions`), 공통 출력 모델(`Airport`, `SearchLeg`, `TechnicalStop`, `Segment`, `Journey`, `Itinerary`, `Offer`, `CalendarDay`, `Destination`)과 해당 없는 키·요약(`--brief`)에서 뺄 키 빼기(`FlightModel`), 판매처 운임 묶음 펴기(`shown_offers`), 달력 싼 날 고르기(`cheapest_days`), 날짜·시각 변환, 입력 공항 해석 묶기(`resolve_inputs`·`resolve_route`)·후보 고르기(`pick_place`) |
+| `core/http/` | `client.py` — `BaseHTTPClient`(httpx 클라이언트 수명주기, 소스별 브라우저 설정(`browser_*` 클래스 변수)과 transport 만들기(`browser_transport()`)), `create_base_url`, 요청 로그. `errors.py` — `raise_for_status`, 에러 본문의 민감 정보 가리기, `ResponseStatusError`. `retry.py` — 재시도 술어(`RETRYABLE_TRANSPORT_ERRORS`, `should_retry_idempotent`), `Retry-After` 읽기·기다리기. `__init__.py` 는 순환 import 를 막으려고 아무것도 다시 내보내지 않으니 하위 모듈에서 가져온다 |
+| `core/browser/` | `BrowserTransport` — httpx 요청을 사이트 첫 화면을 연 Chromium(scrapling) 안의 fetch 로 보낸다. `transport.py`(`BrowserTransport`·`AsyncBrowserTransport`, 첫 화면 열기), `session.py`(`BrowserOptions`, 한 명령의 브라우저 상태 `BrowserState`: 첫 화면 요청 세기·실패 기억), `cookies.py`(쿠키 남기기·준비 쿠키), `profile.py`(스카이스캐너 브라우저 기록 폴더 이어 쓰기, `acquire_profile`), `fetch.py`(브라우저 안 fetch 스크립트 `FETCH_SCRIPT`·응답 만들기), `proxy.py`(`proxy_settings`), `errors.py`(브라우저 전송 오류 `CorsBlockedError`·`CertificateError`·`BrowserUnavailableError`, 첫 화면 에러 `EntryOpenError` 계열), `install.py`(`install-browser`, `install_chromium`). `__init__.py` 는 개요와 바깥에서 쓰는 이름 다시 내보내기 |
+| `core/ratelimit.py` | 프로세스 간 공유 요청 제한 (`RateLimiter`, `RateLimitPolicy`, `RateLimitedError`) |
+| `core/state.py` | 상태 디렉터리(`state_dir`, `StateDirError`)와 그 안의 JSON 쓰기(`write_json_atomic`, `retry_sharing`) |
+| `core/flight.py` | 항공권 검색 조건 베이스(`FlightConditions`), 공통 출력 모델(`Airport`, `SearchLeg`, `TechnicalStop`, `Segment`, `Journey`, `Itinerary`, `Offer`, `CalendarDay`, `Destination`)과 해당 없는 키·요약(`--brief`)에서 뺄 키 빼기(`FlightModel`), 판매처 운임 묶음 펴기(`shown_offers`), 달력 싼 날 고르기(`cheapest_days`) |
+| `core/dates.py` | 날짜·시각 변환 (`KST`, `compact_date`, `compact_datetime`, `seconds_to_minutes`, `in_hours`) |
+| `core/place.py` | 입력 공항 해석 묶기(`resolve_inputs`·`resolve_route`, `check_place_inputs`)·후보 고르기(`pick_place`, `candidate_label`) |
 | `core/errors.py` | `BaenggipyoError` 계열 — CLI 가 `{"error": {...}}` 로 내보내는 에러. 다시 찾은 검색에 없는 항공권의 에러 고르기(`fare_missing_error`: 매진 또는 검색 미완료) |
 | `core/schema.py` | `RequestModel` (`extra='forbid'`) / `ResponseModel` (`extra='allow'`), 응답 값으로 만드는 요청 모델 구간(`built_from_response`) |
 | `core/korean.py` | 한글 이름 뒤 조사 고르기 (`particle`, `quoted`). [코드 형식 §1](docs/development/code-style.md#1-언어) 규칙용이라 지금 호출부가 없어도 지우지 않는다 |

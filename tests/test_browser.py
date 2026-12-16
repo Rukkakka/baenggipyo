@@ -10,28 +10,32 @@ from httpx import (
 )
 
 from baenggipyo.core.browser import (
-    REFRESH_SECONDS,
     STREAM_SECONDS_EXTENSION,
     BrowserOptions,
     CertificateError,
     CorsBlockedError,
     EntryPageError,
-    _acquire_profile,
-    _BlockedResponses,
-    _BrowserState,
-    _FailedFetch,
-    _fetch_arguments,
-    _proxy_settings,
-    _to_response,
+)
+from baenggipyo.core.browser.cookies import (
+    REFRESH_SECONDS,
     returning_cookies,
     usable_cookies,
 )
+from baenggipyo.core.browser.fetch import (
+    BlockedResponses,
+    _FailedFetch,
+    fetch_arguments,
+    to_response,
+)
+from baenggipyo.core.browser.profile import acquire_profile
+from baenggipyo.core.browser.proxy import proxy_settings
+from baenggipyo.core.browser.session import BrowserState
 from baenggipyo.core.ratelimit import (
     RateLimitedError,
     RateLimiter,
     RateLimitPolicy,
-    state_dir,
 )
+from baenggipyo.core.state import state_dir
 from baenggipyo.providers.naver.api.client import NaverClient
 
 from typing import ClassVar
@@ -89,7 +93,7 @@ def test_entry_429_cooldown_follows_retry_after() -> None:
     # 첫 화면 API 의 429 도 우리 요청의 429 처럼 정책 값과 Retry-After 중 긴 쪽으로 쉰다. 정책 값만 쓰면 서버가 600초
     # 쉬라고 한 사이트에 120초 뒤 다시 보냈다. 사이트 밖(광고) 응답의 Retry-After 로는 늘리지 않는다
     limiter = RateLimiter('example', RateLimitPolicy(cooldown=120))
-    state = _BrowserState(BrowserOptions(
+    state = BrowserState(BrowserOptions(
         source='example', entry_url='https://www.example.test/', api_hosts=frozenset({'api.example.test'}),
         rate_limiter=limiter,
     ))
@@ -104,7 +108,7 @@ def test_entry_429_cooldown_follows_retry_after() -> None:
 def test_entry_block_cooldown_only_when_enabled() -> None:
     # 첫 화면 문서가 403 이면 켠 소스만 차단 쿨다운을 건다. 기본값은 쿨다운 없이 EntryPageError 그대로
     limiter = RateLimiter('example', RateLimitPolicy(cooldown=120))
-    state = _BrowserState(BrowserOptions(
+    state = BrowserState(BrowserOptions(
         source='example', entry_url=ENTRY, rate_limiter=limiter, entry_block_cooldown=True,
     ))
     state.page_url = ENTRY
@@ -113,7 +117,7 @@ def test_entry_block_cooldown_only_when_enabled() -> None:
     assert caught.value.reason == 'blocked'
     assert 100 < caught.value.retry_after <= 120
     assert state.discard
-    plain = _BrowserState(BrowserOptions(source='example', entry_url=ENTRY, rate_limiter=limiter))
+    plain = BrowserState(BrowserOptions(source='example', entry_url=ENTRY, rate_limiter=limiter))
     plain.page_url = ENTRY
     with pytest.raises(EntryPageError) as plain_caught:
         plain.finish_entry(403, None)
@@ -121,7 +125,7 @@ def test_entry_block_cooldown_only_when_enabled() -> None:
 
 
 def test_entry_server_error_keeps_saved_visitor_cookies() -> None:
-    state = _BrowserState(BrowserOptions(source='example', entry_url=ENTRY, ready_cookie='visitor'))
+    state = BrowserState(BrowserOptions(source='example', entry_url=ENTRY, ready_cookie='visitor'))
     state.page_url = ENTRY
     # 5xx 는 사이트 장애라 그 첫 화면의 쿠키로 덮지도, 다시 넣은 방문자 쿠키를 버리지도 않는다 (버리면 재시도가 새 visitor 를 받았다)
     assert not state.keeps_entry_cookies(503)
@@ -141,7 +145,7 @@ def test_entry_server_error_keeps_saved_visitor_cookies() -> None:
 def test_entry_server_error_beyond_retry_cap_stops() -> None:
     # 재시도 대기 상한(60초)보다 오래 쉬라는 5xx 는 다시 열지 않는다. 60초 뒤 다시 열면 장애 중인 사이트에 서버가 정한
     # 시간보다 일찍 첫 화면 요청을 20건쯤 다시 보냈다
-    state = _BrowserState(BrowserOptions(source='example', entry_url=ENTRY, ready_cookie='visitor'))
+    state = BrowserState(BrowserOptions(source='example', entry_url=ENTRY, ready_cookie='visitor'))
     state.page_url = ENTRY
     with pytest.raises(EntryPageError) as caught:
         state.finish_entry(503, '300')
@@ -159,11 +163,11 @@ def test_entry_server_error_beyond_retry_cap_stops() -> None:
 # --- proxy ------------------------------------------------------------------
 
 def test_proxy_settings_translate_curl_schemes_and_reject_what_chromium_cannot_use() -> None:
-    assert _proxy_settings('socks5h://127.0.0.1:1080', ENTRY) == {'server': 'socks5://127.0.0.1:1080'}
+    assert proxy_settings('socks5h://127.0.0.1:1080', ENTRY) == {'server': 'socks5://127.0.0.1:1080'}
     # 에러 메시지에 비밀번호를 싣지 않는다
     for proxy in ('http://user:secret@proxy:80a', 'socks5://user:secret@127.0.0.1:1080', 'ftp://user:secret@proxy:21'):
         with pytest.raises(ProxyError) as caught:
-            _proxy_settings(proxy, ENTRY)
+            proxy_settings(proxy, ENTRY)
         assert 'secret' not in str(caught.value)
 
 
@@ -175,7 +179,7 @@ def test_proxy_settings_skip_scheme_only_no_proxy_entry(monkeypatch: pytest.Monk
     # 스킴만 적은 항목은 IndexError 로 모든 명령을 INTERNAL_ERROR 로 만들었다
     monkeypatch.setenv('HTTPS_PROXY', 'http://proxy:3128')
     monkeypatch.setenv('NO_PROXY', 'localhost,http://')
-    assert _proxy_settings(None, ENTRY) == {'server': 'http://proxy:3128', 'bypass': 'localhost'}
+    assert proxy_settings(None, ENTRY) == {'server': 'http://proxy:3128', 'bypass': 'localhost'}
 
 
 # --- failed fetch -----------------------------------------------------------
@@ -191,7 +195,7 @@ def test_failed_fetch_is_classified_by_chromium_event() -> None:
     request = Request('GET', FETCH_FAILED['requestUrl'])
 
     def convert(failed: _FailedFetch | None) -> object:
-        return _to_response(request, FETCH_FAILED, 20, {}, failed)
+        return to_response(request, FETCH_FAILED, 20, {}, failed)
 
     # 프록시에 닿지 못한 것은 재시도하지 않는 ProxyError (남긴 쿠키로 띄우면 우리 요청에서 처음 드러난다)
     with pytest.raises(ProxyError):
@@ -214,7 +218,7 @@ def test_failed_fetch_is_classified_by_chromium_event() -> None:
 def test_cors_failure_waits_for_blocked_status_event() -> None:
     # CDP 는 실패 이벤트와 받은 상태 이벤트의 순서를 정하지 않는다. 실패만 보고 멈추면 막힌 429 가 CorsBlockedError 가 됐다
     url = FETCH_FAILED['requestUrl']
-    blocked = _BlockedResponses()
+    blocked = BlockedResponses()
     blocked._on_request({'requestId': '1', 'type': 'Fetch', 'request': {'url': url}})
     blocked._on_failed({'requestId': '1', 'errorText': 'net::ERR_FAILED', 'corsErrorStatus': {'corsError': 'MissingAllowOriginHeader'}})
     assert not blocked.settled(url)
@@ -228,8 +232,8 @@ def test_cors_failure_waits_for_blocked_status_event() -> None:
 def test_stream_extension_and_credentials_are_passed_to_fetch_script() -> None:
     # 스트림 모드는 요청 extension 에서 읽는다. 없으면 streamMs 가 None 이라 스크립트가 지금처럼 본문을 끝까지 읽는다
     url = 'https://api.example.test/search'
-    plain = _fetch_arguments(Request('POST', url, json={}), 20, 'same-origin')[0]
-    stream = _fetch_arguments(Request('POST', url, json={}, extensions={STREAM_SECONDS_EXTENSION: 30.0}), 20, 'include')[0]
+    plain = fetch_arguments(Request('POST', url, json={}), 20, 'same-origin')[0]
+    stream = fetch_arguments(Request('POST', url, json={}, extensions={STREAM_SECONDS_EXTENSION: 30.0}), 20, 'include')[0]
 
     assert (plain['streamMs'], plain['credentials']) == (None, 'same-origin')
     assert (stream['streamMs'], stream['credentials']) == (30_000.0, 'include')
@@ -246,8 +250,8 @@ def test_stream_body_timeout_is_read_timeout_only_for_success_status() -> None:
         return {'requestUrl': url, 'url': url, 'status': status, 'headers': [], 'error': 'BodyTimeout'}
 
     with pytest.raises(ReadTimeout):
-        _to_response(request, stalled(200), 20, {}, None)
-    assert _to_response(request, stalled(429), 20, {}, None).status_code == 429
+        to_response(request, stalled(200), 20, {}, None)
+    assert to_response(request, stalled(429), 20, {}, None).status_code == 429
 
 
 # --- rate limit record ------------------------------------------------------
@@ -277,7 +281,7 @@ def test_non_ascii_response_headers_keep_server_bytes() -> None:
 
     def convert(fetched: list[list[str]], page: dict[str, str]) -> object:
         result = {'requestUrl': url, 'url': url, 'status': 200, 'headers': fetched, 'body': ''}
-        return _to_response(Request('GET', url), result, 20, {url: page}, None)
+        return to_response(Request('GET', url), result, 20, {url: page}, None)
 
     utf8 = convert([['x-msg', '김포공항'.encode().decode('latin-1')], ['content-encoding', 'gzip']], {'x-name': '김포공항'})
     assert (utf8.headers['x-msg'], utf8.headers['x-name']) == ('김포공항', '김포공항')
@@ -316,11 +320,11 @@ def test_client_browser_settings_reach_browser_options() -> None:
 # --- profile directory ------------------------------------------------------
 
 def test_profile_dir_falls_back_to_temporary_when_another_holds_the_lock() -> None:
-    first = _acquire_profile('example')
+    first = acquire_profile('example')
     try:
         assert not first.temporary and first.path == state_dir() / 'browser' / 'example-profile'
         # 다른 쪽이 잠금을 쥔 동안에는 새 임시 폴더를 받고, 닫을 때 그 폴더를 지운다
-        second = _acquire_profile('example')
+        second = acquire_profile('example')
         assert second.temporary and second.path != first.path and second.path.is_dir()
         second.release(remove=False)
         assert not second.path.exists()
@@ -329,7 +333,7 @@ def test_profile_dir_falls_back_to_temporary_when_another_holds_the_lock() -> No
         first.release(remove=False)
     # 잠금 폴더는 막혔을 때만 지운다. 풀린 뒤에는 다시 얻는다
     assert first.path.is_dir()
-    third = _acquire_profile('example')
+    third = acquire_profile('example')
     assert not third.temporary
     third.release(remove=True)
     assert not third.path.exists()

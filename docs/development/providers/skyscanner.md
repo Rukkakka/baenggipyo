@@ -211,7 +211,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 ### 구현 메모 (2026-10-11 실측)
 
 - **장소**: 자동완성 후보에서 `PlaceId == CityId` 면 도시, `PlaceId == CountryId` 면 나라(쓰지 않음), 나머지는 공항이다. 도시 코드는 `IataCode`(SEL),
-  스카이 ID 는 `PlaceId`(SELA)다. 해석 규칙은 네이버와 같은 `core.flight.pick_place` 다 (코드는 공항 먼저, 이름은 도시 먼저).
+  스카이 ID 는 `PlaceId`(SELA)다. 해석 규칙은 네이버와 같은 `core.place.pick_place` 다 (코드는 공항 먼저, 이름은 도시 먼저).
   `IataCode` 가 빈 도시는 `search airports` 의 `code` 를 null 로 낸다 (`_iata_code`). 스카이 ID 를 내면 4글자라 그대로 검색에 넣었을 때
   `check_place_inputs` 에 걸린다. 그런 도시를 실측으로 본 적은 아직 없고 응답 모델상 빈 값이 올 수 있어 막아 둔 것이다.
   - **`Tags: GENERAL_SEARCH_V2` 후보는 근처 공항 항목이다** (2026-10-12 실측, 2026-11-27 웹 대조로 바로잡음). '부산' 자동완성의 `PlaceId: PUSA`·`IataCode: PUS`·`CityId: ""` 후보는

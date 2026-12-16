@@ -4,6 +4,8 @@ from baenggipyo.core.errors import RouteNotSupportedError
 from baenggipyo.core.flight import (
     Airport,
     AirportSearchResult,
+)
+from baenggipyo.core.place import (
     pick_place,
     resolve_inputs,
     resolve_route,
@@ -78,7 +80,7 @@ def _resolve_location(client: NaverClient, text: str) -> NaverLocation:
 
 def resolve_locations(client: NaverClient, *texts: str) -> list[NaverLocation]:
     """출발·도착지 입력들을 검색에 넣을 공항 또는 도시로 정한다 (입력마다 요청 1회, 같은 입력은 한 번).
-    고르는 규칙은 `core.flight.pick_place` (스카이스캐너와 같다). 도시 코드(SEL, TYO, OSA)는 그 도시의 모든 공항을 찾는다.
+    고르는 규칙은 `core.place.pick_place` (스카이스캐너와 같다). 도시 코드(SEL, TYO, OSA)는 그 도시의 모든 공항을 찾는다.
 
     Raises:
         AirportNotFoundError: 후보가 없거나, IATA 가 아닌 4글자 코드일 때 (모든 입력을 요청 전에 거른다).
