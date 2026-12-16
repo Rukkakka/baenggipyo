@@ -35,11 +35,13 @@ from baenggipyo.core.browser import (
     CorsBlockedError,
     EntryStatusError,
 )
+from baenggipyo.core.dates import (
+    KST,
+)
 from baenggipyo.core.errors import BaenggipyoError
 from baenggipyo.core.flight import (
     BRIEF_CONTEXT_KEY,
     DEPART_HOUR_BOUNDARIES,
-    KST,
 )
 from baenggipyo.core.schema import is_request_validation_error
 

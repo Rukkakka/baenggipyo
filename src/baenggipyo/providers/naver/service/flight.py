@@ -10,6 +10,10 @@ from httpx import (
 )
 from pydantic import Field
 
+from baenggipyo.core.dates import (
+    compact_datetime,
+    seconds_to_minutes,
+)
 from baenggipyo.core.errors import (
     BaenggipyoError,
     FareUnavailableError,
@@ -21,8 +25,6 @@ from baenggipyo.core.flight import (
     SearchSummary,
     Segment,
     TechnicalStop,
-    compact_datetime,
-    seconds_to_minutes,
 )
 from baenggipyo.core.ratelimit import RateLimitedError
 from baenggipyo.core.schema import built_from_response

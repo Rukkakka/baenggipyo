@@ -15,6 +15,9 @@ from pydantic import (
     Field,
 )
 
+from baenggipyo.core.dates import (
+    compact_datetime,
+)
 from baenggipyo.core.errors import (
     BaenggipyoError,
     fare_missing_error,
@@ -26,7 +29,6 @@ from baenggipyo.core.flight import (
     SearchSummary,
     Segment,
     TripType,
-    compact_datetime,
     shown_offers,
     url_omitted_notes,
 )

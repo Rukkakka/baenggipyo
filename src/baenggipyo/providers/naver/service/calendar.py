@@ -2,6 +2,9 @@
 
 from pydantic import Field
 
+from baenggipyo.core.dates import (
+    compact_date,
+)
 from baenggipyo.core.errors import BaenggipyoError
 from baenggipyo.core.flight import (
     CalendarDay,
@@ -9,7 +12,6 @@ from baenggipyo.core.flight import (
     FlightModel,
     TripType,
     cheapest_days,
-    compact_date,
 )
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient

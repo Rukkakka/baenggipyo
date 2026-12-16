@@ -14,12 +14,14 @@ from tenacity import (
 )
 
 from baenggipyo.core.browser import STREAM_SECONDS_EXTENSION
-from baenggipyo.core.http import (
-    RETRYABLE_TRANSPORT_ERRORS,
+from baenggipyo.core.http.client import (
     BaseHTTPClient,
     create_base_url,
+)
+from baenggipyo.core.http.errors import raise_for_status
+from baenggipyo.core.http.retry import (
+    RETRYABLE_TRANSPORT_ERRORS,
     log_retry_before_sleep,
-    raise_for_status,
     wait_retry_after,
 )
 from baenggipyo.providers.naver.api.request.airport import (
@@ -203,7 +205,7 @@ class NaverClient(BaseHTTPClient):
 
     @property
     def base_header(self) -> dict[str, str]:
-        # 브라우저가 연 첫 화면에서 보내므로 UA·Origin·Referer·쿠키·언어는 브라우저가 붙인다 (`core/browser.py`). 웹이 GraphQL 에 붙이는 Accept 만 둔다
+        # 브라우저가 연 첫 화면에서 보내므로 UA·Origin·Referer·쿠키·언어는 브라우저가 붙인다 (`core/browser/fetch.py` 의 `BROWSER_OWNED_HEADERS`). 웹이 GraphQL 에 붙이는 Accept 만 둔다
         return {
             'Accept': '*/*',
         }

@@ -19,6 +19,9 @@ from pydantic import (
     model_validator,
 )
 
+from baenggipyo.core.dates import (
+    in_hours,
+)
 from baenggipyo.core.errors import (
     BaenggipyoError,
     SearchIncompleteError,
@@ -33,7 +36,6 @@ from baenggipyo.core.flight import (
     SearchSummary,
     Segment,
     SegmentAmenities,
-    in_hours,
     shown_offers,
     url_omitted_notes,
 )

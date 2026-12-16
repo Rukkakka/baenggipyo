@@ -25,12 +25,14 @@ from baenggipyo.core.flight import (
     Journey,
     Offer,
     Segment,
+    shown_offers,
+)
+from baenggipyo.core.http.errors import raise_for_status
+from baenggipyo.core.place import (
     check_place_inputs,
     pick_place,
     resolve_route,
-    shown_offers,
 )
-from baenggipyo.core.http import raise_for_status
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.request.common import NaverBookingItineraryModel
 

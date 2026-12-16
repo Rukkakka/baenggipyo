@@ -154,7 +154,7 @@ def _is_unknown(error: dict[str, object]) -> bool:
     if code in UNKNOWN_CODES:
         return True
     # Chromium 이 제시간에 뜨지 않은 것은 러너가 바쁜 것이라 사이트가 바뀐 것이 아니다. Chromium·라이브러리 없음, 드라이버 실행 실패는 고장이다.
-    # baenggipyo 를 import 하지 않는 잡에서도 쓰여 문자열로 쓴다 (`core/browser.py` 의 reason 과 같아야 한다)
+    # baenggipyo 를 import 하지 않는 잡에서도 쓰여 문자열로 쓴다 (`core/browser/errors.py` 의 reason 과 같아야 한다)
     if code == 'BROWSER_UNAVAILABLE':
         return error.get('reason') == 'LAUNCH_TIMEOUT'
     if code != 'UPSTREAM_ERROR':

@@ -13,7 +13,7 @@ def isolated_state_dir(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
 def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
     """테스트가 실수로 브라우저를 띄워 실제 사이트에 요청하지 않게 막는다 (CI 에는 Chromium 이 없다).
 
-    첫 화면 실패 기억(`core.browser._failed_entries`)은 `_open_page` 안에서만 읽고 쓰므로, 이것을 막으면 테스트 사이에
+    첫 화면 실패 기억(`core.browser.session._failed_entries`)은 `_open_page` 안에서만 읽고 쓰므로, 이것을 막으면 테스트 사이에
     남을 일이 없어 따로 비우지 않는다. 진짜 `_open_page` 를 부르는 테스트를 더하면 그 테스트에서 비운다.
     비동기 transport 는 동기 transport 를 감싸 같은 `_open_page` 를 부르므로 함께 막힌다.
     """

@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from baenggipyo.core.http import BaseHTTPClient
+from baenggipyo.core.http.client import BaseHTTPClient
 from baenggipyo.core.ratelimit import (
     RateLimitedError,
     RateLimiter,

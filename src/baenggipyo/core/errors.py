@@ -50,7 +50,7 @@ class AirportAmbiguousError(BaenggipyoError):
 
     Args:
         query: 사용자가 준 검색어.
-        candidates: 후보 (앞의 몇 곳, 'NRT 나리타 (공항, 일본)' 처럼 코드가 맨 앞인 표기, `core.flight.candidate_label`).
+        candidates: 후보 (앞의 몇 곳, 'NRT 나리타 (공항, 일본)' 처럼 코드가 맨 앞인 표기, `core.place.candidate_label`).
         total: 전체 후보 수.
     """
 

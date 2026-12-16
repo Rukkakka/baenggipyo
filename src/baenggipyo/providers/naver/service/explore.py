@@ -2,12 +2,14 @@
 
 from pydantic import Field
 
+from baenggipyo.core.dates import (
+    compact_date,
+    seconds_to_minutes,
+)
 from baenggipyo.core.flight import (
     Destination,
     FlightModel,
     TripType,
-    compact_date,
-    seconds_to_minutes,
 )
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
