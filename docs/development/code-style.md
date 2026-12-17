@@ -40,7 +40,7 @@ message=f"'{query}' 에 해당하는 공항·도시를 찾지 못했습니다"
   4. `typing`
 - `from x import ...` 로 둘 이상 가져오면 괄호로 여러 줄, 한 줄에 하나, 마지막에 쉼표.
 - 프로젝트 import 는 ruff(isort)가 모듈 이름순으로 정렬한다. `baenggipyo.core.*` → `baenggipyo.providers.<source>.api.*`
-  (`client` → `request.*` → `response.*`) → `baenggipyo.providers.<source>.service.*` 는 이름순이면서 의존 깊이 순이다.
+  (`client` → `models.request.*` → `models.response.*`) → `baenggipyo.providers.<source>.service.*` 는 이름순이면서 의존 깊이 순이다.
 - 절대 import (`from baenggipyo...`) 를 쓴다. 패키지 `__init__.py` 의 re-export 만 상대 import (`from .client import ...`).
 - 순환 import 를 피하려고 함수 안에서 import 할 때는 이유를 주석으로 남긴다.
 
@@ -58,7 +58,7 @@ from baenggipyo.core.http.client import (
     BaseHTTPClient,
     create_base_url,
 )
-from baenggipyo.providers.naver.api.request.airport import NaverAirportsRequestPayloadModel
+from baenggipyo.providers.naver.api.models.request.airport import NaverAirportsRequestPayloadModel
 
 from typing import (
     Annotated,

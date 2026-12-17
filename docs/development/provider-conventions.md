@@ -10,23 +10,33 @@
 
 ```
 providers/<source>/
-├── __init__.py       # 자주 쓰는 공개 진입점만 re-export (CLI 는 service 모듈에서 바로 가져와 전부 내보낼 필요는 없다)
+├── __init__.py       # 자주 쓰는 공개 진입점만 re-export (CLI 는 정의된 모듈에서 바로 가져와 전부 내보낼 필요는 없다)
 ├── api/              # 아래층: 소스 API 를 그대로 옮긴 것. service 를 가져다 쓰지 않는다
 │   ├── __init__.py   # 안내 docstring 만
 │   ├── client.py     # <Source>Client(BaseHTTPClient) + run_request_* / arun_request_*
-│   ├── request/      # 요청 파라미터·본문 모델 (service 와 같은 모듈 이름, 기준 7)
-│   └── response/     # 응답 모델 (최상위 + 중첩 모델 모두, service 와 같은 모듈 이름, 기준 7)
+│   └── models/       # 사이트 API 를 그대로 옮긴 pydantic 모델 (안내 docstring 만 있는 `__init__.py`)
+│       ├── request/  # 요청 파라미터·본문 모델 (service 와 같은 기능 이름, 기준 7)
+│       └── response/ # 응답 모델 (최상위 + 중첩 모델 모두, service 와 같은 기능 이름, 기준 7)
 └── service/          # 윗층: api 를 조합해 공통 항공권 모델로 정규화
     ├── __init__.py   # 모듈 안내 docstring 만 (re-export 없음)
-    ├── common.py     # 두 모듈 이상이 쓰는 결과 모델·URL·안내 문구·상수
-    ├── airport.py    # 공항·도시 이름과 IATA 코드 해석
-    └── <기능>.py      # CLI 명령 묶음 하나 (flight, calendar, explore …)
+    ├── common/       # 여러 기능이 쓰는 것. 안의 파일은 모두 내용 이름 (기준 2)
+    │   ├── __init__.py   # 모듈 안내 docstring 만
+    │   ├── constants.py  # 여러 기능이 쓰는 상수·코드표·안내 문구
+    │   ├── models.py     # 여러 기능이 쓰는 결과·조건 모델과 그 모델이 쓰는 타입 별칭·작은 함수
+    │   └── <내용>.py     # 내용 이름의 공용 함수 (네이버 response·sellers·search, 스카이스캐너 polling·text. `common.py`·`functions.py` 같은 모음 파일은 두지 않는다)
+    ├── airport.py    # 공항·도시 이름과 IATA 코드 해석 (파일 하나로 충분해 폴더 없이 둔다)
+    └── <기능>/        # CLI 명령 묶음 하나 (flight, calendar, explore …)
+        ├── __init__.py   # 모듈 안내 docstring 만 (re-export 없음)
+        ├── constants.py  # 그 기능만 쓰는 상수·코드표 (상수가 없으면 두지 않는다)
+        ├── models.py     # 그 기능의 결과·조건 모델 (쓰는 명령이 갈리면 `models/` 폴더, 기준 2)
+        ├── common.py     # 그 기능 폴더 안의 여러 파일이 같이 쓰는 함수 (필요할 때만)
+        └── <명령·주제>.py  # 명령 하나인 폴더는 명령 이름 (`calendar/calendar.py`), 둘 이상이면 하는 일 이름 (`search.py`·`detail.py`)
 ```
 
-- `dto.py` 를 두지 않는다. 중첩·공통 응답 모델도 `response/` 에 둔다 (여러 기능이 쓰면 `response/common.py`).
+- `dto.py` 를 두지 않는다. 중첩·공통 응답 모델도 `api/models/response/` 에 둔다 (여러 기능이 쓰면 `api/models/response/common.py`).
   공통 베이스는 최상위 모델보다 위에 둔다.
-- service 결과 모델(`NaverFlightSearchResult`, `<Source>ItineraryDetail` 등)은 CLI 출력용이므로 그 기능의 service
-  모듈에 두고 `BaseModel` + `extra='forbid'` 로 만든다. 두 소스가 똑같은 모양으로 내는 결과(`AirportSearchResult`, `search` 의 `SearchSummary`)는
+- service 결과 모델(`SkyscannerFlightSearchResult`, `<Source>ItineraryDetail` 등)은 CLI 출력용이므로 그 기능 폴더의 `models` 에
+  두고 `BaseModel` + `extra='forbid'` 로 만든다. 두 소스가 똑같은 모양으로 내는 결과(`AirportSearchResult`, `search` 의 `SearchSummary`)는
   공통 출력 모델처럼 `core/flight.py` 에 하나만 두고, 소스에만 있는 필드는 서브클래스로 붙인다 (`SkyscannerSearchSummary` 의 `total_count`).
 - 검색 결과 폴링, HTML 안의 JSON 꺼내기처럼 소스 고유의 응답 처리 단계가 있으면 `api/` 안의 별도 모듈로 뺀다
   (네이버의 SSE 를 읽는 `api/stream.py` 처럼).
@@ -34,22 +44,45 @@ providers/<source>/
 
 ### service 모듈을 나누는 기준
 
-1. **모듈 하나는 CLI 명령 묶음 하나를 맡는다.** 명령 이름만 알면 고칠 파일을 찾을 수 있게 한다. 그 기능의 결과 모델·변환
-   함수·안내 문구는 같은 모듈에 둔다. 소스별 명령 ↔ 모듈 대응은 각 소스 개발 가이드의 '명령과 요청 흐름' 표에 있다
+1. **기능 하나는 CLI 명령 묶음 하나를 맡는다.** 명령 이름만 알면 고칠 파일을 찾을 수 있게 기능마다 그 이름의 폴더를 두고,
+   폴더 안 파일은 기준 2 의 이름으로 짓는다. `__init__.py` 에는 안내 docstring 만 둔다. 파일 하나로 충분한 모듈(공항 해석 `airport.py`)은
+   폴더 없이 두고, 그 모듈만 쓰는 상수는 그 파일 안에 둔다. 소스별 명령 ↔ 모듈 대응은 각 소스 개발 가이드의 '명령과 요청 흐름' 표에 있다
    ([네이버](providers/naver.md#명령과-요청-흐름)·[스카이스캐너](providers/skyscanner.md#명령과-요청-흐름)).
-2. **두 모듈 이상이 쓰는 심볼은 `common` 에 둔다.** 한 모듈만 쓰면 그 모듈에 둔다.
-3. **import 는 `common` → `airport` → 기능 모듈 → 분기 모듈 방향으로만 한다.** 기능 모듈끼리는 서로 가져다 쓰지 않는다.
-   두 기능 모듈이 같이 쓰게 되면 그 심볼을 `common` 으로 옮긴다 (기준 2).
-4. **모듈이 1,000줄을 넘으면 기능을 다시 나눈다.**
-5. **새 명령은 맞는 모듈에 넣는다.** 맞는 모듈이 없으면 새 모듈을 만들고 소스 문서의 표에 한 줄 추가한다.
-6. CLI 와 테스트는 하위 모듈에서 바로 가져온다 (`from baenggipyo.providers.naver.service.flight import ...`).
-   테스트가 상수를 바꿔 끼울 때(`monkeypatch.setattr`)도 그 상수를 쓰는 함수가 있는 모듈을 고친다.
-7. **요청·응답 모델(`request/`·`response/`)은 service 와 같은 모듈 이름으로 나눈다.** 엔드포인트의 요청·응답 모델은
-   그 엔드포인트를 부르는 service 모듈과 같은 이름의 모듈에 둔다 (`service/calendar.py` 가 부르면 `request/calendar.py`·
-   `response/calendar.py`). 그래서 기능 하나를 고칠 때 같은 이름의 세 파일만 보면 된다.
-   - 두 기능 이상이 부르는 엔드포인트의 모델, 여러 기능의 모델이 같이 쓰는 중첩 모델, 기반 모델은 `common` 에 둔다.
-     그래서 기능 모듈은 같은 패키지의 `common` 만 가져다 쓴다.
-   - service 가 부르지 않는 엔드포인트(라이브러리용)는 경로가 같은 기능 모듈에 둔다.
+2. **파일 이름은 내용과 자리로 정한다.**
+
+   | 자리 | 담는 것 |
+   | --- | --- |
+   | `service/common/` 폴더 | 소스 전체(여러 기능)가 같이 쓰는 것. 안의 파일은 모두 내용 이름이다. `common.py`·`functions.py`·`base.py` 같은 모음 파일은 두지 않는다 |
+   | `<기능>/common.py` | 그 기능 폴더 안의 여러 파일이 같이 쓰는 함수 |
+   | `constants.py` | 상수·코드표·이름표·안내 문구(선택지 `Literal` 별칭 포함). 한 기능만 쓰면 그 폴더의 `constants.py`, 여러 기능이 쓰면 `service/common/constants.py` 한 곳 (같은 값을 두 폴더에 복사하지 않는다). 모델 정의에 쓰는 상수도 여기에 두고 `models` 가 가져다 쓴다 |
+   | `models.py`·`models/` | 데이터 모양(결과·조건 모델, 타입 별칭, 모델이 쓰는 작은 함수). 기본은 `models.py` 하나. 폴더 안 명령·주제 파일 둘 이상이 모델을 나눠 쓰면 `models/` 폴더로 하고, 정의를 폴더 안에서 쓰는 파일이 하나면 그 파일과 같은 이름(`models/search.py` ← `search.py`), 둘 이상이거나 그 폴더의 `common.py` 가 쓰면 `models/common.py` 에 둔다. 폴더 밖(CLI·다른 기능)에서 쓰는 것은 세지 않는다. 나눠도 한 파일뿐이면 `models.py` 로 둔다 (폴더로 둔 예: 네이버 `domestic/models/`, 스카이스캐너 `flight/models/`. 한 파일뿐이라 `models.py` 로 둔 예: 네이버 `flight/models.py`, 두 소스 `calendar/models.py`) |
+   | 명령·주제 파일 | 하는 일 이름 (`search.py`·`detail.py`·`fare_rules.py`·`sonar.py`). 명령 하나인 폴더는 명령 이름 (`calendar/calendar.py`) |
+
+   다른 파일이 부르는 이름은 밑줄을 떼 공개한다. 리터럴과 그 조합, 표준 라이브러리·`core`·api 모델 타입으로 만든 값(`re.compile(...)`, `frozenset(...)`)은
+   `constants.py` 로 간다. 값 안에 함수를 담은 표나 service 의 함수·모델로 만드는 값은 쓰는 파일에 두고 바로 위에 이유 주석을 단다.
+3. **import 는 `constants` → `models` → `<기능>/common.py` → 명령·주제 파일 방향으로만 한다.** `service/common/` 은 두 층이다.
+   바닥 파일(`constants`·`models`·`response`·`text`: 상수·모양·응답 꺼내기·글자 다듬기)과 주제 파일(네이버 `sellers`·`search`, 스카이스캐너 `polling`)이다.
+   주제 파일은 바닥 파일만 가져다 쓰고 주제 파일끼리는 가져다 쓰지 않는다. 바닥 파일은 `constants` 만 가져다 쓸 수 있다.
+   기능 폴더 안도 같다. 그 폴더의 `common.py` 가 바닥이고 명령·주제 파일끼리는 서로 가져다 쓰지 않는다 (입구 파일이 주제 파일을 부르는 것은
+   된다: 네이버 `flight/detail.py` → `fare_rules`, 스카이스캐너 `flight/detail.py` → `sonar`). `models` 는 같은 기능의 함수 모듈을 가져다 쓰지 않는다.
+   기능 폴더는 다른 기능 폴더를 가져다 쓰지 않고, 두 기능이 같이 쓰게 되면 그 이름을 `service/common/` 의 내용 파일로 옮긴다.
+   `airport.py` 는 `service/common/` 바로 위층이라 기능 폴더가 가져다 쓸 수 있다 (소스마다 `service/__init__.py` docstring 에 방향이 있다).
+4. **한 파일에는 한 주제만 둔다.** 섞임은 셋으로 본다. (1) 파일 안 함수를 쓰는 명령이 갈린다, (2) 서로 부르지 않는 덩어리가 한 파일에 있다,
+   (3) 덩어리마다 부르는 API·웹 화면 칸이 다르다. 길이는 살펴볼 신호일 뿐 나누는 기준이 아니다. 명령 하나를 맡는 파일도 주제로 나눈다
+   (네이버 `flight` 상세의 판매처별 운임 조건 `fare_rules`, 스카이스캐너 `flight` 상세의 판매처 가격 조회 `sonar`).
+5. **새 명령은 맞는 모듈에 넣는다.** 맞는 모듈이 없으면 새 기능 폴더(또는 그 안의 명령·주제 파일)를 만들고 소스 문서의 표에 한 줄 추가한다.
+6. CLI 와 테스트는 이름이 정의된 모듈에서 바로 가져온다 (`from baenggipyo.providers.naver.service.flight.search import search_flights`,
+   상수는 `….service.flight.constants`, 모델은 `….service.flight.models.common`(스카이스캐너. 네이버 국제선은 `….service.flight.models`),
+   요청 모델 상수는 `….api.models.request.common`). 테스트가 상수·함수를 바꿔 끼울 때(`monkeypatch.setattr`)는 그 이름을 읽는 코드가 있는 모듈을
+   바꿔 끼운다. 함수가 `constants`·다른 파일에서 가져다 쓰는 이름은 그 함수 모듈의 이름을 바꿔 끼운다
+   (예: `….service.common.polling.POLL_WAITS`, `….service.flight.search.partner_names`).
+7. **요청·응답 모델(`api/models/request/`·`api/models/response/`)은 service 와 같은 기능 이름으로 나눈다.** 엔드포인트의 모델은 그 엔드포인트를
+   부르는 service 기능과 같은 경로에 둔다 (명령 하나인 `service/calendar/` 가 부르면 `request/calendar.py`·`response/calendar.py`, 폴더로 나뉜
+   `service/flight/fare_rules.py` 면 `request/flight/fare_rules.py`). 그래서 기능 하나를 고칠 때 같은 이름의 세 곳만 보면 된다.
+   - 폴더 안 명령 둘 이상이 같이 쓰는 모델(검색·상세가 같이 쓰는 검색 엔드포인트 모델 등)은 그 폴더의 `common.py` 에 둔다 (네이버 `request/flight/common.py`).
+   - 여러 기능이 부르는 엔드포인트의 모델, 여러 기능의 모델이 같이 쓰는 중첩 모델, 기반 모델은 `request/common.py`·`response/common.py` 에 둔다.
+     기능 모듈은 같은 패키지 바로 아래 `common` 과 자기 폴더의 `common` 만 가져다 쓴다. 내용 이름 파일로 나누는 `common/` 폴더는 service 에만 있다.
+   - service 가 부르지 않는 엔드포인트(라이브러리용)는 그 기능 폴더의 `common`(명령 하나인 기능은 같은 이름의 모듈)에 둔다.
    - 모듈이 작아도(모델 하나여도) 같은 이름으로 둔다. `client.py` 는 클래스 하나라 나누지 않는다.
 
 ## Action id 명명
@@ -230,7 +263,7 @@ def run_request_flights_search_v1(
   exit code 가 출력 계약이라, 검사를 모델로 옮겨 경로를 바꾸지 않는다. 모델은 `handle_errors` 안에서 만든다.
 - 한국어 라벨을 받는 옵션은 영어 별칭도 받는다 (`split_csv`·`one_of` 의 `aliases`, `cli/options.py` 의 `CABIN_ALIASES`·`SORT_ALIASES`). 에이전트는
   영어로 값을 넣기 쉬워 한국어만 받으면 한 번씩 헛걸음한다. 별칭은 입력만 바꾸고 출력 값은 한국어 라벨 그대로다.
-- 여러 모듈이 쓰는 모델은 `service/common.py`, 한 기능만 쓰면 그 모듈에 둔다 ([나누는 기준](#service-모듈을-나누는-기준)).
+- 여러 기능이 쓰는 모델은 `service/common/models.py`, 한 기능만 쓰면 그 기능 폴더의 `models` 에 둔다 ([나누는 기준](#service-모듈을-나누는-기준)).
 - 소스마다 다른 점(필드 이름, 일부 명령만 받는 조건)은 그 소스 개발 가이드에 적는다.
 - CLI 옵션 별칭 중 두 소스가 도움말까지 똑같이 쓰는 것(`PrettyOption`, 승객 수 등)은 `cli/options.py` 에 둔다.
   도움말이 다르면 각 소스 CLI 에 둔다.
@@ -340,10 +373,10 @@ baenggipyo 는 사이트를 대체하는 도구가 아니라, 사이트가 로�
 ## 새 엔드포인트 추가 순서
 
 1. 실제 응답을 확인하고, 엔드포인트 설명과 필드 의미는 별도 문서 대신 `api/client.py` docstring 과
-   `api/response/` 모델에 적는다. 로그인 없이 호출되는지 먼저 확인한다.
-2. 그 엔드포인트를 부를 기능의 `api/request/<기능>.py` / `api/response/<기능>.py` 에 모델([기준 7](#service-모듈을-나누는-기준)),
+   `api/models/response/` 모델에 적는다. 로그인 없이 호출되는지 먼저 확인한다.
+2. 그 엔드포인트를 부를 기능의 `api/models/request/<기능>.py` / `api/models/response/<기능>.py`(폴더로 나뉜 기능은 `<기능>/<파일>.py`) 에 모델([기준 7](#service-모듈을-나누는-기준)),
    `api/client.py` 에 ClassVar + sync/async 메서드.
-3. 필요하면 [나누는 기준](#service-모듈을-나누는-기준)에 맞는 service 모듈에서 조합한다. 자주 쓰는 공개 진입점이면
+3. 필요하면 [나누는 기준](#service-모듈을-나누는-기준)에 맞는 service 기능 폴더에서 조합한다. 자주 쓰는 공개 진입점이면
    provider `__init__.py` 에 re-export 한다 (`service/__init__.py` 에는 하지 않는다).
 4. CLI 직접 조회로 실제 동작을 확인한다. 테스트는 [추가 기준](README.md#검증과-테스트)에 맞을 때만
    픽스처 + `httpx.MockTransport` 로 추가한다. 픽스처는 그 테스트가 읽을 때만

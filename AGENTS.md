@@ -28,10 +28,10 @@ README 로고 `docs/logo.svg` 는 `scripts/logo/build_logo.py` 로 만든다. �
 | `core/errors.py` | `BaenggipyoError` 계열 — CLI 가 `{"error": {...}}` 로 내보내는 에러. 다시 찾은 검색에 없는 항공권의 에러 고르기(`fare_missing_error`: 매진 또는 검색 미완료) |
 | `core/schema.py` | `RequestModel` (`extra='forbid'`) / `ResponseModel` (`extra='allow'`), 응답 값으로 만드는 요청 모델 구간(`built_from_response`) |
 | `core/korean.py` | 한글 이름 뒤 조사 고르기 (`particle`, `quoted`). [코드 형식 §1](docs/development/code-style.md#1-언어) 규칙용이라 지금 호출부가 없어도 지우지 않는다 |
-| `providers/<source>/` | `api/` 아래층 (`client.py` · `request/` · `response/`, 네이버는 SSE 를 읽는 `stream.py` 도) → `service/` 윗층. request·response·service 는 같은 이름의 기능별 모듈 ([모듈 구성](docs/development/provider-conventions.md#모듈-구성)) |
+| `providers/<source>/` | `api/` 아래층 (`client.py` · `models/request/` · `models/response/`, 네이버는 SSE 를 읽는 `stream.py` 도) → `service/` 윗층 (`common/`·`airport.py`·기능 폴더). request·response·service 는 같은 기능 이름 ([모듈 구성](docs/development/provider-conventions.md#모듈-구성)) |
 
 소스별 비공식 API 의 엔드포인트·필드 의미는 각 provider 의 `api/client.py` docstring 과
-`api/response/` 모델 설명에 적는다. 엔드포인트를 추가·수정하기 전에 먼저 읽고, 응답 형태는
+`api/models/response/` 모델 설명에 적는다. 엔드포인트를 추가·수정하기 전에 먼저 읽고, 응답 형태는
 CLI 직접 조회나 원본 응답으로 확인한다.
 
 ## 자주 쓰는 명령

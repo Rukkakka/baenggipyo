@@ -189,7 +189,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 - 달력 결과는 `days`(네이버 `--depart` 는 오는 날 순, `--anytime` 은 싼 순, 그 밖에는 날짜 순) 위에 `cheapest_days`(싼 순 3일, 같은 값이면 이른 날 먼저. `core.flight.cheapest_days`)를 준다. 에이전트가 수십 개 값에서
   최저가를 직접 고르다 틀리기 쉽다. `CalendarDay` 에 날마다의 `direct` 는 두지 않고, 네이버는 `--direct` 로 찾았는지를
   결과 맨 위 `direct` 로 한 번 낸다. 네이버는 날마다 `stops`·`airline_codes` 를 주고 스카이스캐너는 주지 않는다 (스카이스캐너는 날마다 `price_level` 을 주고 네이버는 주지 않는다).
-- 명령 결과를 감싸는 모델(`NaverFlightSearchResult` 등)은 각 service 모듈에 있고, `notes` 는 `Field(exclude=True)` 로 두어 `emit(..., notes=...)` 로 낸다.
+- 명령 결과를 감싸는 모델(`SkyscannerFlightSearchResult` 등)은 각 service 기능 폴더의 `models` 에 있고(여러 기능이 같이 쓰면 `service/common/models.py`), `notes` 는 `Field(exclude=True)` 로 두어 `emit(..., notes=...)` 로 낸다.
   두 소스가 똑같은 모양으로 내는 `search airports` 결과(`AirportSearchResult`)와 `search flights` 의 `search`(`SearchSummary`)는 `core/flight.py` 에 하나만
   두고, 소스에만 있는 필드는 서브클래스로 붙인다 (스카이스캐너 `search.total_count`·`search.sort`·`search.min_prices_by_stops`(응답에 없거나 검색이 덜 끝났으면 `null`)는 늘, `--child-age` 를 준 검색에만 `search.child_ages`, 주변 공항을 켠 쪽에만 `search.nearby_origin`·`search.nearby_destination`,
   그 조건을 준 검색에만 `search.stop_counts`·`search.max_duration_minutes`·`search.alliances`·`search.excluded_layovers`).
@@ -205,7 +205,7 @@ baenggipyo 는 **찾기까지만** 한다. 예약을 대신하게 되는 정보�
   가리킬 뿐 로그인·쿠키 값이 아니다 (2026-10-11 확인, 소스 개발 가이드). 로그인·쿠키처럼 사용자를 가리키는 값이 링크에 들어 있으면 내보내지 않는다.
 - 사이트가 준 주소(첫 화면이 넘어간 주소, 리다이렉트 주소)는 에러 message·hint·details·`--verbose` 로그에 출처(scheme·host·port)만 싣고 경로·쿼리·사용자 정보는 싣지 않는다 (로그인·보안 확인 화면은 거기에 토큰을 싣는다).
 - 승객 이름·여권·결제 정보는 받지도 내보내지도 않는다.
-- 응답 모델(`api/response/`)에는 이런 필드가 있어도 되지만 공통 출력 모델로 옮기지 않는다.
+- 응답 모델(`api/models/response/`)에는 이런 필드가 있어도 되지만 공통 출력 모델로 옮기지 않는다.
 
 ### 매진·만료 운임
 
