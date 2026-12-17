@@ -46,37 +46,39 @@ from baenggipyo.cli.output import (
 )
 from baenggipyo.core.flight import CABIN_CLASSES
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
+from baenggipyo.providers.skyscanner.api.models.request.common import MAX_ADULTS
 from baenggipyo.providers.skyscanner.service.airport import (
     resolve_legs,
     resolve_places,
     search_airports,
 )
-from baenggipyo.providers.skyscanner.service.calendar import get_calendar
-from baenggipyo.providers.skyscanner.service.deals import (
+from baenggipyo.providers.skyscanner.service.calendar.calendar import get_calendar
+from baenggipyo.providers.skyscanner.service.deals.constants import (
     DEALS_DEFAULT_LIMIT,
     DEALS_MAX_LIMIT,
-    get_deals,
 )
-from baenggipyo.providers.skyscanner.service.explore import (
+from baenggipyo.providers.skyscanner.service.deals.deals import get_deals
+from baenggipyo.providers.skyscanner.service.explore.constants import (
     EXPLORE_CONTINENTS,
     EXPLORE_DEFAULT_LIMIT,
     EXPLORE_MAX_LIMIT,
     EXPLORE_THEMES,
-    explore,
 )
-from baenggipyo.providers.skyscanner.service.flight import (
+from baenggipyo.providers.skyscanner.service.explore.explore import explore
+from baenggipyo.providers.skyscanner.service.flight.constants import (
     ALLIANCE_NAME_KEYS,
     ALLIANCES,
     DEFAULT_LIMIT,
     DEFAULT_OFFER_LIMIT,
     FLIGHT_SORTS,
-    MAX_ADULTS,
     MAX_LIMIT,
     MAX_OFFER_LIMIT,
-    SkyscannerFlightConditions,
-    get_flight,
-    search_flights,
 )
+from baenggipyo.providers.skyscanner.service.flight.detail import get_flight
+from baenggipyo.providers.skyscanner.service.flight.models.common import (
+    SkyscannerFlightConditions,
+)
+from baenggipyo.providers.skyscanner.service.flight.search import search_flights
 
 from typing import Annotated
 

@@ -34,7 +34,9 @@ from baenggipyo.core.place import (
     resolve_route,
 )
 from baenggipyo.core.schema import built_from_response
-from baenggipyo.providers.naver.api.request.common import NaverBookingItineraryModel
+from baenggipyo.providers.naver.api.models.request.common import (
+    NaverBookingItineraryModel,
+)
 
 
 def stderr_error(capsys: pytest.CaptureFixture[str]) -> dict:

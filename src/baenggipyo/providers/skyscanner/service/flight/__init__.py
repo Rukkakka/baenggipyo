@@ -1,0 +1,1 @@
+"""스카이스캐너 service 항공권 (`search flights`·`flight`): constants(상수·코드표), models(검색 조건·결과 모델), common(검색·상세가 같이 쓰는 변환·요청 본문·URL), search(검색), sonar(판매처별 가격 조회), detail(상세). search 와 detail 은 서로 가져다 쓰지 않고, detail 이 sonar 를 부른다."""

@@ -74,7 +74,7 @@ LEG_INPUT_PATTERN: re.Pattern[str] = re.compile(r'^(?P<origin>[^-\s]+)-(?P<desti
 AIRLINE_CODE_PATTERN: re.Pattern[str] = re.compile(r'^[A-Z0-9]{2}$')
 COUNTRY_CODE_PATTERN: re.Pattern[str] = re.compile(r'^[A-Z]{2}$')
 HOURS_INPUT_PATTERN: re.Pattern[str] = re.compile(r'^(?P<start>\d{1,2})-(?P<end>\d{1,2})$')
-# CLI 가 받는 승객 합계 상한 (validate_passengers). 소스 요청 모델의 유형별 상한(api/request/common.py)과는 따로 둔다
+# CLI 가 받는 승객 합계 상한 (validate_passengers). 소스 요청 모델의 유형별 상한(api/models/request/common.py)과는 따로 둔다
 MAX_PASSENGERS: int = 9
 # `--max-duration` 범위 (시간, 두 소스 공통). 큰 유한수(1e308)는 분으로 바꿀 때 inf 로 넘쳐 round 가 터진다 (2026-12-11 리뷰).
 # 100시간이면 경유 대기를 넣어도 넉넉하다

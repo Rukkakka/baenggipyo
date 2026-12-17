@@ -1,0 +1,1 @@
+"""스카이스캐너 service 에서 두 기능 이상이 같이 쓰는 것: constants(폴링 상수·멈춘 까닭 안내), models(장소·구간 모델), polling(검색 폴링과 일찍 멈춘 안내), text(날짜 찾기 안내 문구). import 는 바닥 파일(constants·models·text) → 주제 파일(polling) 방향이고, 바닥 파일은 constants 만 가져다 쓴다."""

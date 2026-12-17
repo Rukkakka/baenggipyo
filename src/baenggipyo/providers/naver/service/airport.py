@@ -11,15 +11,17 @@ from baenggipyo.core.place import (
     resolve_route,
 )
 from baenggipyo.providers.naver.api.client import NaverClient
-from baenggipyo.providers.naver.api.request.airport import (
+from baenggipyo.providers.naver.api.models.request.airport import (
     NaverAutocompleteLocationsRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.response.airport import NaverLocationModel
-from baenggipyo.providers.naver.service.common import (
+from baenggipyo.providers.naver.api.models.response.airport import NaverLocationModel
+from baenggipyo.providers.naver.service.common.models import (
     NaverLeg,
     NaverLocation,
+)
+from baenggipyo.providers.naver.service.common.response import unwrap_graphql
+from baenggipyo.providers.naver.service.common.search import (
     trip_type_of,
-    unwrap_graphql,
 )
 
 from typing import Literal

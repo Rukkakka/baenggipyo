@@ -25,7 +25,7 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 
 ### 변경
 
-- `--verbose` 진행 로그 줄의 로거 이름이 모듈 경로를 따라 `baenggipyo.core.browser.<파일>`·`baenggipyo.core.http.client`·`baenggipyo.core.http.retry` 로 바뀐다. 줄 앞 이름으로 거르던 스크립트는 맞춰 고친다
+- `--verbose` 진행 로그 줄의 로거 이름이 모듈 경로를 따라 `baenggipyo.core.browser.<파일>`·`baenggipyo.core.http.client`·`baenggipyo.core.http.retry` 로, 네이버의 판매처 이름표 경고는 `baenggipyo.providers.naver.service.common.sellers`·운임 조건 조회 경고는 `baenggipyo.providers.naver.service.flight.fare_rules` 로 바뀐다. 줄 앞 이름으로 거르던 스크립트는 맞춰 고친다
 - 스카이스캐너 `search flights` 의 `search.url`·항공권 `url` 끝에 옵션 없이도 `sortby=cheapest` 가 붙는다 (링크를 열면 baenggipyo 와 같은 가격순으로 보인다. 전에는 웹 기본인 추천순으로 열렸다). 기본 정렬과 옵션 없는 검색의 항공권·순서·가격은 그대로다 (#230)
 
 ### 수정

@@ -13,29 +13,37 @@ from baenggipyo.core.ratelimit import (
     RateLimitPolicy,
 )
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
-from baenggipyo.providers.skyscanner.api.request.airport import (
+from baenggipyo.providers.skyscanner.api.models.request.airport import (
     SkyscannerAutosuggestSearchSearchFlightV1RequestParameterModel,
 )
-from baenggipyo.providers.skyscanner.api.request.common import (
+from baenggipyo.providers.skyscanner.api.models.request.common import (
     SkyscannerRadarWebUnifiedSearchPollV2RequestParameterModel,
 )
-from baenggipyo.providers.skyscanner.api.response.common import SkyscannerItineraryModel
+from baenggipyo.providers.skyscanner.api.models.response.common import (
+    SkyscannerItineraryModel,
+)
 from baenggipyo.providers.skyscanner.service.airport import (
     resolve_places,
     search_airports,
 )
-from baenggipyo.providers.skyscanner.service.common import (
+from baenggipyo.providers.skyscanner.service.common.models import (
     SkyscannerLeg,
     SkyscannerPlace,
+)
+from baenggipyo.providers.skyscanner.service.explore.explore import explore
+from baenggipyo.providers.skyscanner.service.flight.common import (
+    flight_id,
     results_url,
 )
-from baenggipyo.providers.skyscanner.service.explore import explore
-from baenggipyo.providers.skyscanner.service.flight import (
-    SkyscannerFlightConditions,
-    _matches,
-    flight_id,
+from baenggipyo.providers.skyscanner.service.flight.detail import (
     get_flight,
     parse_flight_id,
+)
+from baenggipyo.providers.skyscanner.service.flight.models.common import (
+    SkyscannerFlightConditions,
+)
+from baenggipyo.providers.skyscanner.service.flight.search import (
+    _matches,
     search_flights,
 )
 
@@ -182,7 +190,7 @@ def test_flight_id_carries_child_ages_and_nearby_airports() -> None:
 def test_search_returns_received_results_when_next_poll_hits_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     # 요청 상한에 검색 도중 닿을 수 있다. 다음 폴링이 로컬 요청 제한에 걸리면 이미 받은 결과를 버리지 않고 notes 와 함께 돌려준다.
     # 실제 API 로 맞추려면 요청 예산을 일부러 써야 해서 가짜 응답으로 본다
-    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.polling.POLL_WAITS', (0.0,))
     sent: list[httpx.Request] = []
     body = {
         'context': {'status': 'incomplete', 'sessionId': 's'},
@@ -369,7 +377,7 @@ def test_flight_drops_unreadable_sonar_fares_and_rounds_centi_up() -> None:
 
 def test_flight_missing_sonar_itinerary_is_search_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
     # radar 에서 찾았는데 sonar 가 itinerary null 만 이어 주면 매진으로 단정하지 않고, 세 번에 끊어 SEARCH_INCOMPLETE 로 낸다 (2026-11-29 리뷰)
-    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.polling.POLL_WAITS', (0.0,))
     sent: list[httpx.Request] = []
     client, value = _flight_client_and_value(
         [], sonar_response={'pollingCompleted': False, 'bookingSessionId': 'b', 'itinerary': None}, sonar_requests=sent,
@@ -403,7 +411,7 @@ def _sonar_option(agent_id: str, amount: int) -> dict[str, object]:
 
 def test_flight_keeps_sonar_fares_when_later_polls_are_null(monkeypatch: pytest.MonkeyPatch) -> None:
     # 받은 운임 뒤에 itinerary null 이 이어져도 그 항공권이 없다고 보지 않고, 완료 표시까지 묻되 받은 운임을 낸다 (review-checklist correctness-1)
-    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.polling.POLL_WAITS', (0.0,))
     sent: list[httpx.Request] = []
     client, value = _flight_client_and_value(
         [], sonar_requests=sent,
@@ -419,7 +427,7 @@ def test_flight_keeps_sonar_fares_when_later_polls_are_null(monkeypatch: pytest.
 
 
 def test_flight_keeps_sonar_fares_when_last_poll_has_empty_options(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.polling.POLL_WAITS', (0.0,))
     client, value = _flight_client_and_value(
         [], sonar_responses=[_sonar_poll([_sonar_option('a', 200000)], completed=False), _sonar_poll([], completed=True)],
     )
@@ -430,7 +438,7 @@ def test_flight_keeps_sonar_fares_when_last_poll_has_empty_options(monkeypatch: 
 
 def test_flight_does_not_count_null_polls_after_itinerary_was_seen(monkeypatch: pytest.MonkeyPatch) -> None:
     # 운임 목록이 비었어도 itinerary 를 받았으면 항공권은 있다. 뒤의 null 을 없는 항공권으로 세지 않고 가격 있는 운임이 올 때까지 묻는다
-    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.polling.POLL_WAITS', (0.0,))
     client, value = _flight_client_and_value(
         [],
         sonar_responses=[
@@ -449,7 +457,7 @@ def test_flight_sends_last_known_search_session_id_to_sonar(
     monkeypatch: pytest.MonkeyPatch, last_session_id: str | None, expected: str,
 ) -> None:
     # 마지막 검색 폴링 응답이 sessionId 를 빠뜨려도 앞에서 받은 값으로, 새 값을 주면 그 값으로 판매처 가격을 묻는다
-    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.POLL_WAITS', (0.0,))
+    monkeypatch.setattr('baenggipyo.providers.skyscanner.service.common.polling.POLL_WAITS', (0.0,))
     sent: list[httpx.Request] = []
     last: dict[str, object] = {'status': 'complete'}
     if last_session_id:
