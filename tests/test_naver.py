@@ -6,42 +6,50 @@ import pytest
 from baenggipyo.core.errors import BaenggipyoError
 from baenggipyo.core.ratelimit import RateLimitedError
 from baenggipyo.providers.naver.api.client import NaverClient
-from baenggipyo.providers.naver.api.request.flight import (
+from baenggipyo.providers.naver.api.models.request.flight.common import (
     NaverFlightInternationalSearchFlightsRequestPayloadModel,
+)
+from baenggipyo.providers.naver.api.models.request.flight.fare_rules import (
     NaverPriceTransparencyRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.response.domestic import (
+from baenggipyo.providers.naver.api.models.response.domestic.common import (
     NaverDomesticFareModel,
     NaverDomesticFlightModel,
 )
-from baenggipyo.providers.naver.api.response.flight import (
-    NaverBookingOptionsResponseModel,
+from baenggipyo.providers.naver.api.models.response.flight.common import (
     NaverFareModel,
     NaverFlightInternationalSearchFlightsResponseModel,
     NaverItineraryModel,
+)
+from baenggipyo.providers.naver.api.models.response.flight.detail import (
+    NaverBookingOptionsResponseModel,
+)
+from baenggipyo.providers.naver.api.models.response.flight.fare_rules import (
     NaverPriceTransparencyResponseModel,
 )
-from baenggipyo.providers.naver.service.common import (
+from baenggipyo.providers.naver.service.common.models import (
     NaverFlightConditions,
     NaverLeg,
     NaverLocation,
 )
-from baenggipyo.providers.naver.service.domestic import (
+from baenggipyo.providers.naver.service.domestic.common import (
     domestic_flight_id,
     fare_per_person,
     fare_total,
-    parse_domestic_flight_id,
 )
-from baenggipyo.providers.naver.service.flight import (
-    NaverItineraryDetail,
+from baenggipyo.providers.naver.service.domestic.detail import parse_domestic_flight_id
+from baenggipyo.providers.naver.service.flight.common import (
     _journey,
     card_discount_fare,
     flight_id,
     general_fare,
+)
+from baenggipyo.providers.naver.service.flight.detail import (
     get_flight,
     parse_flight_id,
-    search_flights,
 )
+from baenggipyo.providers.naver.service.flight.models import NaverItineraryDetail
+from baenggipyo.providers.naver.service.flight.search import search_flights
 
 
 def fare(partner: str, fare_type: str, adult: int) -> NaverFareModel:
@@ -269,7 +277,7 @@ def test_search_notes_round_trips_that_return_to_another_airport(monkeypatch: py
         ],
     })
     monkeypatch.setattr(NaverClient, 'run_request_flight_international_search_flights', lambda self, payload: event)
-    monkeypatch.setattr('baenggipyo.providers.naver.service.flight.partner_names', lambda client: {})
+    monkeypatch.setattr('baenggipyo.providers.naver.service.flight.search.partner_names', lambda client: {})
     legs = [
         NaverLeg(origin=NaverLocation(code='SEL', type='city'), destination=NaverLocation(code='TYO', type='city'), date='2026-12-17'),
         NaverLeg(origin=NaverLocation(code='TYO', type='city'), destination=NaverLocation(code='SEL', type='city'), date='2026-12-21'),
@@ -317,7 +325,7 @@ def test_price_sort_keeps_server_order_and_total_sort_reorders(monkeypatch: pyte
         return event
 
     monkeypatch.setattr(NaverClient, 'run_request_flight_international_search_flights', search)
-    monkeypatch.setattr('baenggipyo.providers.naver.service.flight.partner_names', lambda client: {})
+    monkeypatch.setattr('baenggipyo.providers.naver.service.flight.search.partner_names', lambda client: {})
     legs = [NaverLeg(origin=NaverLocation(code='ICN', type='airport'), destination=NaverLocation(code='NRT', type='airport'), date='2026-11-15')]
     conditions = NaverFlightConditions(children=1)
     with NaverClient() as client:
@@ -337,7 +345,7 @@ def test_event_discount_is_the_price_and_regular_fare_is_kept(monkeypatch: pytes
         'ZE0607': ({'adult': {'totalFare': 300000, 'promotionTotalFare': 0}, 'child': {'totalFare': 200000}},),
     })
     monkeypatch.setattr(NaverClient, 'run_request_flight_international_search_flights', lambda self, payload: event)
-    monkeypatch.setattr('baenggipyo.providers.naver.service.flight.partner_names', lambda client: {})
+    monkeypatch.setattr('baenggipyo.providers.naver.service.flight.search.partner_names', lambda client: {})
     legs = [NaverLeg(origin=NaverLocation(code='ICN', type='airport'), destination=NaverLocation(code='NRT', type='airport'), date='2026-11-15')]
     with NaverClient() as client:
         result = search_flights(client, legs, conditions=NaverFlightConditions(children=1), limit=2)

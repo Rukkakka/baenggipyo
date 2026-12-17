@@ -1,0 +1,1 @@
+"""네이버 service 에서 여러 기능이 같이 쓰는 것: constants(상수·코드표·안내 문구), models(위치·조건·결과 모델), response(GraphQL 응답 풀기), search(정렬·잘림·시간대 같은 검색 도우미), sellers(판매처 분류·이름표). import 는 바닥 파일(constants·models·response) → 주제 파일(search·sellers) 방향이고, 바닥 파일은 constants 만 가져다 쓰며 주제 파일끼리는 가져다 쓰지 않는다."""

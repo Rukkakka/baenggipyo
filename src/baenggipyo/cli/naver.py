@@ -52,35 +52,37 @@ from baenggipyo.providers.naver.service.airport import (
     route_kind,
     search_airports,
 )
-from baenggipyo.providers.naver.service.calendar import (
+from baenggipyo.providers.naver.service.calendar.calendar import get_calendar
+from baenggipyo.providers.naver.service.calendar.constants import (
     CALENDAR_ANYTIME_DEFAULT_LIMIT,
     CALENDAR_ANYTIME_MAX_LIMIT,
-    get_calendar,
 )
-from baenggipyo.providers.naver.service.common import (
+from baenggipyo.providers.naver.service.common.constants import (
     DEFAULT_LIMIT,
     DEFAULT_OFFER_LIMIT,
-    FLIGHT_SORTS,
     MAX_LIMIT,
     MAX_OFFER_LIMIT,
+)
+from baenggipyo.providers.naver.service.common.models import (
     NaverFlightConditions,
+)
+from baenggipyo.providers.naver.service.common.search import (
     trip_type_of,
 )
-from baenggipyo.providers.naver.service.domestic import (
+from baenggipyo.providers.naver.service.domestic.detail import (
     get_domestic_flights,
     is_domestic_flight_id,
-    search_domestic_flights,
 )
-from baenggipyo.providers.naver.service.explore import (
+from baenggipyo.providers.naver.service.domestic.search import search_domestic_flights
+from baenggipyo.providers.naver.service.explore.constants import (
     EXPLORE_DEFAULT_LIMIT,
     EXPLORE_MAX_LIMIT,
-    explore,
 )
-from baenggipyo.providers.naver.service.flight import (
-    get_flight,
-    search_flights,
-)
-from baenggipyo.providers.naver.service.price_graph import get_price_history
+from baenggipyo.providers.naver.service.explore.explore import explore
+from baenggipyo.providers.naver.service.flight.constants import FLIGHT_SORTS
+from baenggipyo.providers.naver.service.flight.detail import get_flight
+from baenggipyo.providers.naver.service.flight.search import search_flights
+from baenggipyo.providers.naver.service.price_graph.price_graph import get_price_history
 
 from typing import Annotated
 

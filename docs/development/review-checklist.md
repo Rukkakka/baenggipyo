@@ -21,14 +21,14 @@
    세기 전에 멈추고, 정상 마지막 응답을 되풀이로 보지 않는다. 없는 항목에 서버가 완료 표시 없이 `null` 만 이어 주면(스카이스캐너 sonar
    `itinerary: null`) 완료 표시 하나만 보는 루프는 시간 상한까지 돌고 "늦게 끝남" 으로 낸다. 응답을 들고 있는 폴링이면 다음 폴링 요청이
    실패하거나 뒤 응답이 빈 값(`null`·빈 목록)이어도 받은 값을 버리지 않는가. 확인: 루프의 `break`·상한 조건을 그 입력들로 따라가 `notes`·센 수를 본다.
-   사례: `providers/skyscanner/service/flight.py` `_run_sonar` (2026-11-29 리뷰).
+   사례: `providers/skyscanner/service/flight/sonar.py` `run_sonar` (2026-11-29 리뷰).
    언제: 폴링·스트림 읽기·`limit` 까지 받는 루프나 그 멈춤 조건을 바꾼 diff, 응답을 바꿔 끼우는 폴링 루프(`response = …poll(…)`).
 2. **"더 있음" 을 무엇으로 정하나.** "더 있을 수 있다" 안내는 받은(확인한) 수로 정한다. 거른 뒤 돌려준 수나 거르기 전에 센 수와 견주지
    않는다. 서버가 준 총수가 받은 수보다 커도 서버가 더 줄 것이 없으면 더 있음이 아니다. 확인: "다 받고 1건 뺌" 과 "`limit` 에 닿고
    1건 뺌" 으로 따라간다. 언제: "더 있음" 안내·`returned`·`total` 을 정하는 줄이나 결과를 빼는(거르는) 줄을 바꾼 diff.
 3. **덜 받은 것을 "전부·없음" 으로 단정.** 끝나지 않은 폴링 결과나 상한에 닿은 목록의 수를 전체 수로 쓰거나, 남았는데 "없습니다"·
    "이 N건이 전부" 라고 하지 않는가 (검색이 끝나지 않았다는 안내나 `null` 로 알린다). 확인: 수·'없'·'전부' 가 든 안내마다 그 수가 끝까지
-   받은 수인지 보고, 없음·매진을 고르는 갈래마다 그 판정이 완료 표시를 받은 뒤인지 본다. 사례: `providers/skyscanner/service/flight.py` `_run_sonar` — radar 가 찾은 항공권인데 sonar 가 완료 표시 없이 null 만 세 번 주면 매진으로 냈다. 지금은 `SEARCH_INCOMPLETE` (2026-11-29 리뷰). 언제: 수를 담은 안내('건'·'없'·'전부')나 총수를 쓰는 `+` 줄, 끝나지 않은 폴링(완료 표시 없음)에서 매진·없음 에러(`FARE_UNAVAILABLE`)를 고르는 갈래, 서버가 받은 결과로 센 집계(`filterStats` 처럼 칸이 없으면 '없음' 으로 읽히는 값)를 마지막 폴링 응답에서 그대로 내는 `+` 줄 (사례: `search flights` 의 `min_prices_by_stops`, 덜 끝나면 `null`, 2026-12-12 리뷰).
+   받은 수인지 보고, 없음·매진을 고르는 갈래마다 그 판정이 완료 표시를 받은 뒤인지 본다. 사례: `providers/skyscanner/service/flight/sonar.py` `run_sonar` — radar 가 찾은 항공권인데 sonar 가 완료 표시 없이 null 만 세 번 주면 매진으로 냈다. 지금은 `SEARCH_INCOMPLETE` (2026-11-29 리뷰). 언제: 수를 담은 안내('건'·'없'·'전부')나 총수를 쓰는 `+` 줄, 끝나지 않은 폴링(완료 표시 없음)에서 매진·없음 에러(`FARE_UNAVAILABLE`)를 고르는 갈래, 서버가 받은 결과로 센 집계(`filterStats` 처럼 칸이 없으면 '없음' 으로 읽히는 값)를 마지막 폴링 응답에서 그대로 내는 `+` 줄 (사례: `search flights` 의 `min_prices_by_stops`, 덜 끝나면 `null`, 2026-12-12 리뷰).
 4. **후보를 다 모은 뒤 판정하나.** "하나뿐"·"없음"·"이름이 같은 것이 여럿" 을 판정하는 후보 목록(공항·도시)이 그 시점에 완전한가.
    - 거른 뒤 개수를 세지 않는가 (같은 공항을 가리키는 도시 후보와 공항 후보를 따로 세어 `AIRPORT_AMBIGUOUS` 로 멈추거나, 여럿인데 하나를
      말없이 고르지 않는다).
@@ -43,9 +43,9 @@
    `except` 가 있을 때, 출력 필드를 더하거나 바꾼 diff.
 6. **서버 값 한 칸이 결과 전체를 깨뜨림.** 서버 글자·목록·헤더를 `int()`·`[0]`·`del`·`.encode` 로 바로 다루지 않는가 (그 칸만 `null`·
    건너뛰기여야 한다). 확인: diff 의 그 호출과 Optional 아닌 list 필드에 빈 글자·'-'·null·소수를 넣어 본다. 언제: 서버 값에 `int(`·
-   `float(`·`[0]`·`del `·`.split(`·`.encode` 를 바로 쓰는 `+` 줄, `api/response/` 의 필드 자료형을 바꾸거나 응답 모델을 새로 더한 diff.
+   `float(`·`[0]`·`del `·`.split(`·`.encode` 를 바로 쓰는 `+` 줄, `api/models/response/` 의 필드 자료형을 바꾸거나 응답 모델을 새로 더한 diff.
    종류가 여럿 섞인 목록(근처 공항 항목·광고·나라 항목)의 항목 모델에 필수 칸(기본값 없는 필드)이 있으면, 그 칸이 빠진 종류 하나가 응답 전체를
-   `PARSE_ERROR` 로 만든다. 필수 칸이 모든 종류에 오는지 본다. 예: `providers/skyscanner/api/response/airport.py` `place_id` ('CIA' 자동완성의 공항
+   `PARSE_ERROR` 로 만든다. 필수 칸이 모든 종류에 오는지 본다. 예: `providers/skyscanner/api/models/response/airport.py` `place_id` ('CIA' 자동완성의 공항
    없는 마을 항목에 `PlaceId` 가 없어 공항을 받는 모든 명령이 막혔다, 2026-12-15). 언제: 종류가 섞인 목록의 항목 모델에 필수 칸을 두거나, 그런
    목록의 새 종류를 다루는 diff.
 7. **지운 줄이 받던 입력.** `git diff` 의 `-` 줄이 받던 꼴(더 짧은 날짜, 다른 구분자, 빈 값)을 `+` 줄도 받는가. 고친 코드가 예전보다
@@ -63,10 +63,10 @@
 10. **묶음 한 줄의 대표 값과 고른 `id`.** 서버가 여러 판매처 운임이나 여러 항공권을 한 줄로 묶어 줄 때 그 줄의 가격·판매처 같은 필드는
     묶음 안 어느 것의 값인지 보고, 대표를 고르는 순서가 `id` 와 다르면 `id` 와 그 필드가 다른 것을 가리킨다. 소스가 값을 주지 않은 칸을 `null`
     로 비워 두고 다른 곳에서 채우지 않으면 늘 `null` 인 필드가 된다. 확인: 묶음이 섞인 원본 응답에서 목록 순서와 대표 필드를 대 보고, 줄의
-    필드를 `flight` 상세와 견준다. 예: `providers/naver/service/domestic.py:688` `_offer` (그때 국내선 왕복 `flight` 의 따로 예약 조합 줄
+    필드를 `flight` 상세와 견준다. 예: `providers/naver/service/domestic/detail.py:206` `_offer` (그때 국내선 왕복 `flight` 의 따로 예약 조합 줄
     `price_per_adult_krw` 가 늘 `null` 이었다. 지금은 `per_adult` 로 채운다, 2026-11-01).
     언제: 묶음 줄에 필드를 더하거나 묶인 것 중 대표를 고르는 순서를 정·바꾸는 diff. 나중 조회로 줄의 필드를 덮어쓰는 diff 도 맨 위 대표 값이
-    그 줄과 같은지 본다 (예: `providers/naver/service/flight.py` `_with_fare_rules` 가 판매처 줄의 `baggage_included` 를 운임 조건으로 바꿔 맨 위
+    그 줄과 같은지 본다 (예: `providers/naver/service/flight/fare_rules.py` `with_fare_rules` 가 판매처 줄의 `baggage_included` 를 운임 조건으로 바꿔 맨 위
     검색 값과 갈렸다, 2026-12-05).
 11. **해당 없음으로 키를 뺀 필드에 조건을 걸 때.** 키를 뺀 항목도 내부 값은 `None` 이라 거르기가 '모름' 처럼 조용히 뺀다. 그 조건으로 뺀
     해당 없음 항목을 `notes` 로 알리거나 문서에 적었는가. 확인: `not_applicable_fields` 와 같은 필드의 거르기 함수를 나란히 보고, 그 항목이
@@ -76,7 +76,7 @@
     필드는 키를 빼고 다른 필드는 `null` 로 두지 않는가. 확인: 같은 입력(`None`, `''`)을 요청 조건·키 제거 조건·출력 값 세 곳에 넣어 같은 결론인지
     본다. 언제: '있는지 모르는' 값으로 요청이나 키 제거를 정하는 `+` 줄, 같은 값을 읽는 조건이 둘 이상 생긴 diff.
     거르기는 코드·ID 로 하고 출력은 서버 이름으로 낼 때, 이름이 비면 거르기가 아는 값을 출력이 `null`·빈 글자로 내지 않는가. 같은 diff 의 나란한
-    필드가 같은 대체를 하는가. 예: `providers/skyscanner/service/explore.py` `continent` (테마는 이름이 비면 옵션 낱말을 냈는데 대륙은
+    필드가 같은 대체를 하는가. 예: `providers/skyscanner/service/explore/explore.py` `continent` (테마는 이름이 비면 옵션 낱말을 냈는데 대륙은
     `continent.name` 을 그대로 냈다, 2026-12-15 리뷰). 언제: 코드로 거르고 이름으로 내는 출력 필드를 더한 diff.
 13. **서버가 정렬해 준 목록을 걸러 쓸 때 '더 있음'.** 서버가 거르는 값으로 정렬해 주는 목록에서 그 값이 있는 것만 남기면, 받은 수가 상한에
     닿았어도 꼬리가 걸러지는 값이면 걸러 남을 것이 더 없다. 받은 수만으로 "더 있을 수 있다" 고 하지 않고 목록 꼬리의 값까지 본다. 확인: 상한
@@ -101,19 +101,19 @@
     남았다, 2026-11-24 두 번째 리뷰). 예: `core/browser/transport.py:522` `_launch` 의 except 갈래(`HTTP_RESPONSE_CODE_NET_ERROR`) (그때 연결 오류로 보고
     재시도한 뒤 `NETWORK_ERROR` 로 냈고 쿨다운·차단 판정이 빠졌다, 2026-11-24 리뷰). 언제: 첫 화면 문서 상태로 판정하는 코드나 `goto`·`_entry_error` 의 예외 처리를 바꾼 diff.
 18. **ID 한 칸이 검색 조건과 항목 속성을 겸하지 않는가.** ID 에 담은 검색 조건으로 두 ID 가 같은 검색인지 가리거나 다시 찾을 때, 그 칸을 항목마다 다른 값(그 편의
-    좌석 등급 등)으로 채우면 같은 검색의 두 항목이 다른 검색으로 갈린다. 조건 칸에는 검색에 쓴 값을, 항목의 속성은 따로 둔다. 예: `providers/naver/service/domestic.py`
+    좌석 등급 등)으로 채우면 같은 검색의 두 항목이 다른 검색으로 갈린다. 조건 칸에는 검색에 쓴 값을, 항목의 속성은 따로 둔다. 예: `providers/naver/service/domestic/common.py`
     `domestic_flight_id` 가 좌석 전체 검색에서 조건 칸에 편의 등급(`C`·`Y`)을 적어, 같은 검색의 비즈니스석 가는 편과 일반석 오는 편을 `flight` 에 넣으면
     `INVALID_ARGUMENT` 였다 (2026-11-28 리뷰). 언제: ID 를 만들거나 읽는 함수, 또는 검색 조건의 기본값(좌석·정렬 등)을 바꾼 diff.
 19. **ID 에 담지 않은 검색 조건을 상세 조회가 따르는가.** `search` 의 옵션 중 항공권 ID 에 담지 않는 것이 서버 요청을 바꾸면(받는 운임이 달라지면), 그 옵션으로만 보이는 항목을
-    `flight` 에 넣었을 때 상세가 같은 조건으로 묻는지, 아니면 안내·hint 가 그 옵션을 함께 주라고 하는지 본다. 아니면 아직 파는 항목이 '매진' 이 된다. 예: `providers/naver/service/flight.py`
+    `flight` 에 넣었을 때 상세가 같은 조건으로 묻는지, 아니면 안내·hint 가 그 옵션을 함께 주라고 하는지 본다. 아니면 아직 파는 항목이 '매진' 이 된다. 예: `providers/naver/service/flight/detail.py`
     `get_flight` 의 `NOT_IN_RESULTS` 갈래 (`--card` 로만 보이는 카드 전용 항공권을 `--card` 없이 넣으면 `FARE_UNAVAILABLE`, 2026-11-28 리뷰). 언제: 검색 옵션을 더하거나 기본값을 바꾼
     diff, 항공권 ID 형식을 바꾼 diff.
 20. **폴링 중 들고 있던 값을 돌려주는가.** 루프가 응답이 빠뜨린 값(세션 ID 등)을 앞 응답 값으로 이어 쓰면, 그 값을 쓰는 다음 단계에도 넘겨야 한다. 마지막 응답만 돌려주면
-    다음 단계가 빠진 값으로 요청한다. 확인: 마지막 폴링 응답에서 그 칸을 빼고 다음 요청 본문을 본다. 예: `providers/skyscanner/service/common.py` `run_search` 의 세션 ID →
-    `flight.py` `get_flight` 의 sonar `searchSessionId` (2026-11-29 리뷰). 언제: 폴링 루프 안에서 `x = response.x or x` 처럼 값을 이어 쓰는 diff.
+    다음 단계가 빠진 값으로 요청한다. 확인: 마지막 폴링 응답에서 그 칸을 빼고 다음 요청 본문을 본다. 예: `providers/skyscanner/service/common/polling.py` `run_search` 의 세션 ID →
+    `service/flight/detail.py` `get_flight` 의 sonar `searchSessionId` (2026-11-29 리뷰). 언제: 폴링 루프 안에서 `x = response.x or x` 처럼 값을 이어 쓰는 diff.
 21. **상태값을 '아닌 것' 으로 세지 않는가.** 값이 둘(A·B)이라고 적힌 서버 상태값을 `!= A` 로 B 라고 세면, 값이 없을 때의 기본값(`*_UNSPECIFIED`)도 B 로 세어
-    틀린 안내가 나간다. 뜻을 붙일 값은 `== B` 로 고른다. 확인: 응답의 그 칸을 `*_UNSPECIFIED` 로 바꿔 넣고 notes·출력을 본다. 예: `providers/skyscanner/service/flight.py`
-    `_sonar_offers` 의 `updateStatus` (2026-11-30 리뷰). 언제: 서버의 enum 글자 값을 `!=`·`not in` 으로 갈라 세거나 안내를 붙이는 diff.
+    틀린 안내가 나간다. 뜻을 붙일 값은 `== B` 로 고른다. 확인: 응답의 그 칸을 `*_UNSPECIFIED` 로 바꿔 넣고 notes·출력을 본다. 예: `providers/skyscanner/service/flight/sonar.py`
+    `sonar_offers` 의 `updateStatus` (2026-11-30 리뷰). 언제: 서버의 enum 글자 값을 `!=`·`not in` 으로 갈라 세거나 안내를 붙이는 diff.
 22. **GraphQL 부분 에러를 넘길 때 결과 목록이 왔는가.** 덧붙인 칸의 에러만 있으면 결과를 낸다고 판정할 때, 결과 목록이 아니라 그 바깥 `data` 를
     `unwrap_graphql` 에 넘기면 목록째 null 이어도(null 이 될 수 없는 칸의 에러가 위로 올라온 것) 넘어가 빈 결과와 "검색한 사람이 적다" 는 틀린 안내가
     나간다. 목록 자체를 넘긴다. 확인: 원본 응답의 목록을 null 로 바꾸고 덧붙인 칸 경로의 에러를 넣어 태운다. 예: 네이버 `calendar`·`explore`
@@ -127,15 +127,15 @@
 
 1. **안내를 따르면 되는가 (모든 모드에서).** `--limit` 이 이미 최대값인데 늘리라고 하지 않는가. 좁히라고 권하는 것(날짜·직항·항공사)이 그
    명령·소스에 실제로 있는가. 안내가 말하는 원인이 실제 원인과 맞는가. 확인: `notes`·`hint` 에 든 옵션과 이유를 그 명령의 옵션 검사·서버 동작과
-   대조한다. 예: `providers/naver/service/calendar.py:124-131` (그때 `calendar` 가 1년 넘는 달이 비면 서버가 날짜별 최저가를 주는 범위 밖이어서인데도
+   대조한다. 예: `providers/naver/service/calendar/calendar.py:149-155` (그때 `calendar` 가 1년 넘는 달이 비면 서버가 날짜별 최저가를 주는 범위 밖이어서인데도
    "검색한 사람이 적으면" 이라는 틀린 이유를 냈다. 지금은 서버가 준 가장 늦은 날과 견줘 범위 밖이라고 알린다, 2026-11-01).
-   응답만으로 원인을 가릴 수 없으면 하나만 단정하지 않고 가능한 원인을 모두 적는가 (`providers/naver/service/calendar.py` `--depart` 의 빈 결과 note, 그때 빈
+   응답만으로 원인을 가릴 수 없으면 하나만 단정하지 않고 가능한 원인을 모두 적는가 (`providers/naver/service/calendar/calendar.py` `--depart` 의 빈 결과 note, 그때 빈
    결과를 "검색한 사람이 적으면" 하나로만 알렸으나 범위 밖의 날이어도 같은 빈 응답이 온다. 지금은 둘 다 알린다, 2026-12-05 리뷰).
-   `providers/naver/service/price_graph.py` `--direct` 도 같다 (직항 비행편이 없는 노선도 빈 응답인데 "검색한 사람이 적으면" 만 알렸다, 2026-12-11 리뷰).
+   `providers/naver/service/price_graph/price_graph.py` `--direct` 도 같다 (직항 비행편이 없는 노선도 빈 응답인데 "검색한 사람이 적으면" 만 알렸다, 2026-12-11 리뷰).
    언제: `notes`·`hint`·에러 message 를 바꾸거나 한 명령에 옵션을 더한 diff, `core/`·`cli/` 공용 모듈이 모든 명령에 붙이는 hint.
 2. **예시 이름과 권하는 명령.** hint 의 예시·명령을 그대로 넣으면 그 명령이 받는가 (공항 코드를 받지 않는 옵션에 코드, 여전히 모호한 예시,
    필수 옵션을 빼라는 안내). 확인: 예시를 그 명령의 인자 검사에 넣어 따라간다.
-   다른 명령을 권할 때 그 명령이 이 결과의 조건(달·왕복·직항 등)을 받는지, 받으면 그 옵션을 함께 알리는지 본다. 권하는 명령이 그 옵션을 주지 않으면 다른 기본값(언제든·이번 달)으로 찾는 때도 그렇다. 예: providers/skyscanner/service/deals.py `_explore_phrase`·`service/common.py` `find_dates_phrase` (그때 왕복 `deals` 에 편도만 되는 `calendar` 를 권했고, `--direct` 로 물은 결과에 `--direct` 없이 `explore` 를 권했다. 한 달을 본 `deals` 가 `--month` 없이 `explore` 를 권해 언제든의 가격과 견주게 했고, `explore --direct` 가 직항 거르기 없는 `calendar` 를 권했다, 2026-12-12 리뷰).
+   다른 명령을 권할 때 그 명령이 이 결과의 조건(달·왕복·직항 등)을 받는지, 받으면 그 옵션을 함께 알리는지 본다. 권하는 명령이 그 옵션을 주지 않으면 다른 기본값(언제든·이번 달)으로 찾는 때도 그렇다. 예: providers/skyscanner/service/deals/deals.py `_explore_phrase`·`service/common/text.py` `find_dates_phrase` (그때 왕복 `deals` 에 편도만 되는 `calendar` 를 권했고, `--direct` 로 물은 결과에 `--direct` 없이 `explore` 를 권했다. 한 달을 본 `deals` 가 `--month` 없이 `explore` 를 권해 언제든의 가격과 견주게 했고, `explore --direct` 가 직항 거르기 없는 `calendar` 를 권했다, 2026-12-12 리뷰).
    언제: hint·notes·에러 message 에 `baenggipyo ` 명령이나 예시
    이름이 든 `+` 줄, 여러 명령이 함께 쓰는 hint 를 새 명령이 부르게 한 diff.
 3. **한 결과 안 안내끼리.** "전부입니다" 와 "더 있을 수 있다", 같은 안내 여러 번, '편'·'건' 섞임이 함께 나오지 않는가. 같은 목록을 안내마다 다른
@@ -155,7 +155,7 @@
    `list` 로 선언을 바꾼 diff.
 6. **help·Field description·`docs/<source>.md` 가 동작과 같은가.** 기본값·거르기를 바꾼 diff 면 셋을 함께 grep 한다. 동작 문장은 명령
    입구(CLI 옵션 검사)부터 따라가 확인한다. 서비스 함수만 보면 CLI 가 그 앞에서 막는 조합까지 된다고 적게 된다. 문서가 코드를 보지 않고
-   쓰인 것은 아닌지도 본다. 예: `providers/naver/service/flight.py:475-489` (그때 `docs/naver.md` 는 국제선 `flight` 를 검색 15분 뒤 불러도 알린다고
+   쓰인 것은 아닌지도 본다. 예: `providers/naver/service/flight/detail.py:148-149` (그때 `docs/naver.md` 는 국제선 `flight` 를 검색 15분 뒤 불러도 알린다고
    적었으나 실제로는 서버가 버전 없는 조회에 조용히 새로 검색해 만료 안내가 없었다. 문서와 코드를 함께 고쳤다, 2026-11-01).
    요청 경로(브라우저·첫 화면 단계 등)를 바꿔 걸리는 시간이나 `limits` 에 쌓이는 요청 수가 달라졌으면 help·`docs/<source>.md`·`docs/llm.md` 의 소요
    시간·요청 수 문구도 grep 한다 (`cli/skyscanner.py:146` "보통 10~25초", 그때 "보통 5~15초" 가 남아 실측 18초와 어긋났다, 2026-11-24 리뷰).
@@ -204,7 +204,7 @@
     언제: `SENSITIVE_*` 패턴·`_redact_*`·`_body_preview` 를 바꾼 diff, 서버가 준 글자를 에러 message·로그에 새로 싣는 `+` 줄.
 17. **같은 이름의 출력 칸을 명령마다 다른 서버 값으로 채우면 뜻이 같은가.** 한 명령은 응답을 세어 만들고 다른 명령은 서버가 준 요약 값을 그대로
     쓰면, 이름이 같아도 세는 법이 다를 수 있다. 다르면 두 명령의 문서·Field description 에 적었는가. 확인: 같은 날·같은 노선으로 두 명령을 불러 그 칸을
-    견주고, 웹이 화면마다 어떻게 그리는지 본다. 예: 네이버 `stops` — `search flights` 는 `segments[].hiddenStops` 까지 세고(`providers/naver/service/flight.py:284`),
+    견주고, 웹이 화면마다 어떻게 그리는지 본다. 예: 네이버 `stops` — `search flights` 는 `segments[].hiddenStops` 까지 세고(`providers/naver/service/flight/common.py:182-187`),
     `calendar`·`explore` 는 서버 요약 `stops` 를 그대로 써 그런 경유를 세지 않는 것으로 보인다 (실측 2026-12-09, `docs/development/providers/naver.md` 숨은 경유).
     같은 칸을 정하는 서버 조건이 둘이면(`--direct` 의 `isNonstop` 과 `--stops 0` 의 `viaCount`) 결과도 다를 수 있다. 언제: 이미 다른 명령에 있는 이름의 출력
     필드를 새 명령에 더한 diff, 같은 뜻의 옵션을 다른 서버 조건으로 더한 diff.
@@ -214,14 +214,14 @@
 1. **웹 식을 옮길 때 JS 의미까지.** `??` 와 `||`(0·빈 글자), `Math.round` 와 Python `round`(은행가 반올림), `toFixed` 와 Python `round`·
    `f'{x:.nf}'`, 정수 버림, 안정 정렬, "첫 항목 기준" 같은 기준점. 곳마다 따로 흉내 내지 말고 한 함수로 옮긴다. 확인: 주석의 웹 식과 한 줄씩
    대조하고 0·x.5·동점·첫 항목 없음을 넣어 본다. 그 식이 **그 칸을 그리는 화면**의 식인지도 본다. 같은 값도 화면마다 다르게 그린다.
-   예: `providers/naver/service/price_graph.py:40` `_won` (서버 평균이 607339.5 처럼 .5 로 오는데 그때 Python `round` 를 써, 정수 부분이 짝수인 .5(607338.5 →
+   예: `providers/naver/service/price_graph/price_graph.py:36` `_won` (서버 평균이 607339.5 처럼 .5 로 오는데 그때 Python `round` 를 써, 정수 부분이 짝수인 .5(607338.5 →
    607338)는 웹 `Math.round` 와 1원 어긋날 수 있었다. 지금은 .5 를 올린다, 2026-12-05 리뷰).
    웹이 `!x.flag` 처럼 플래그 하나로 있음·없음을 가르면 키가 없을 때(undefined) 거짓이다. Python 에서 `is not False` 로 옮기면 반대가 된다
-   (사례: `providers/skyscanner/service/flight.py` `_stop_prices`, `isPresent` 없는 칸을 있음으로 냈는데 웹은 `disabled: !isPresent` 로 없음이었다, 2026-12-15 리뷰).
+   (사례: `providers/skyscanner/service/flight/search.py` `_stop_prices`, `isPresent` 없는 칸을 있음으로 냈는데 웹은 `disabled: !isPresent` 로 없음이었다, 2026-12-15 리뷰).
    언제: 주석에 웹 식(JS)이 붙은 계산, `round(`·`//`·`sorted(`·`max(`·`min(` 이 든 `+` 줄, 또는 응답 플래그(`is not False`·`is True`)로 있음·없음을 가르는 `+` 줄.
 2. **웹이 보내는 변수 모양 그대로인가.** 조건이 없으면 웹처럼 null 을 보내는가(빈 객체·빈 목록이 아니라), 웹 화면이 받는 단위를 넘는 조합을
    만들지 않는가. 첫 요청의 헤더·변수를 검색 종류로 가르면, 같은 세션을 이어 받는 요청(폴링·다음 쪽)도 같은 갈래를 쓰는가 (사례: `providers/skyscanner/api/client.py:241` `_search_headers`, 어디든지 검색의 폴링이 항공권 검색 헤더를 붙였다, 2026-11-24 리뷰).
-   언제: `api/request/` 의 변수·쿼리 모양이나 그 기본값을 바꾼 diff, 또는 요청 헤더를 고르는 갈래를 바꾼 diff.
+   언제: `api/models/request/` 의 변수·쿼리 모양이나 그 기본값을 바꾼 diff, 또는 요청 헤더를 고르는 갈래를 바꾼 diff.
 3. **사이트에 없는 결과.** 사용자가 고르지 않은 기준으로 받은 결과를 거르거나, 사용자가 고르지 않았는데 웹에서 고를 수 없는 기준으로 다시 줄 세우거나(사용자가 옵션으로 고른 정렬은 출력 값 기준이면 된다), 다른 소스로 대신 찾지 않는가, 후보 중 하나를 임의로 고르지 않는가
    (위 `correctness` 4), `notes` 가 실제로 없는 사유("조건 불일치")를 말하지 않는가. 언제: 받은 목록을 거르기·합치기·다시 정렬하기·고르기 하는
    `+` 줄, 뺀 항공권을 알리는 `notes` 문구.
@@ -259,7 +259,9 @@
 5. **모듈을 나누거나 옮겨도 옛 경로의 바깥 이름이 남는가.** 패키지 `__init__.py` 가 그 패키지 밖에서 쓰던 이름(특히 파이썬 사용자에게 잡으라고 안내한
    예외)을 같은 묶음끼리 빠짐없이 다시 내보내는가. 확인: 옛 파일(`git show HEAD:<경로>`)의 공개 이름마다 `from <옛 모듈> import <이름>` 을 새 인터프리터에서
    불러 본다. 예: `core/browser/__init__.py` (그때 `CorsBlockedError` 는 내보내고 `BrowserUnavailableError`·`EntryConnectError` 는 빠졌다, 2026-12-16 리뷰).
-   언제: 파일을 패키지로 나누거나 함수를 다른 모듈로 옮긴 diff.
+   언제: 파일을 패키지로 나누거나 함수를 다른 모듈로 옮긴 diff. 예외: provider 의 `service/` 기능 폴더와 `api/models/` 는 다시 내보내지 않는다
+   ([provider-conventions.md](provider-conventions.md#service-모듈을-나누는-기준) 기준 1: `__init__.py` 에는 안내 docstring 만, 기준 6: 정의된
+   모듈에서 바로 가져온다). 그런 diff 는 옛 import 경로가 깨진다는 것과 새 경로를 `CHANGELOG.md` 의 `⚠️ 호환 깨짐` 으로 알리는지만 본다 (2026-12-17 리뷰).
 
 ## `convention` 규약 위반
 
@@ -278,9 +280,9 @@
 5. **운용 규칙은 원문 한 곳.** 같은 규칙(작업자가 다르게 해도 되는 범위, 모델 기준, 검증 범위)을 `docs/development/agents.md`·`CLAUDE.md`·에이전트
    정의·워크플로·skill 에 따로 옮겨 적지 않고 원문 한 곳을 가리키는가. 바꾼 규칙과 같은 주제의 다른 문장도 함께 바뀌었는가. 언제: `.claude/`·
    `CLAUDE.md`·`AGENTS.md`·`docs/development/agents.md` 를 고친 diff.
-6. **같은 소스의 기능 모듈끼리 import 하지 않기.** `service/` 의 새 import 가 [provider-conventions.md](provider-conventions.md#service-모듈을-나누는-기준)
-   기준 3 의 import 방향(`common` → `airport` → 기능 모듈 → 분기 모듈)을 따르는가. 확인: diff 의 `+from baenggipyo.providers.<source>.service.<기능>`
-   줄. 언제: `service/` 에 새 import 를 더한 diff.
+6. **기능 폴더끼리, 같은 폴더의 명령·주제 파일끼리 import 하지 않기.** `service/` 의 새 import 가 [provider-conventions.md](provider-conventions.md#service-모듈을-나누는-기준)
+   기준 3 의 import 방향(`constants` → `models` → `<기능>/common.py` → 명령·주제 파일. `service/common/` 의 주제 파일끼리, 다른 기능 폴더는 가져다 쓰지 않는다)을
+   따르는가. 확인: diff 의 `+from baenggipyo.providers.<source>.service.` 줄에서 가져오는 파일과 가져다 쓰는 파일의 폴더·이름을 본다. 언제: `service/` 에 새 import 를 더한 diff.
 7. **감시 단계가 비면 고장으로 잡히는 노선인가.** 새 `Step` 은 결과 0건을 고장으로 본다. 그래서 인기 노선·넉넉한 날짜로 불러야 거짓 고장이 안 난다.
    국제선·국내선이 다르게 동작하면 둘 다 넣었는가 ([매일 API 감시](README.md#매일-api-감시)). 언제: `GROUPS` 에 `Step` 을 더하거나 인자를 바꾼 diff.
 

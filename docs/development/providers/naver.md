@@ -9,16 +9,16 @@
 
 ## 명령과 요청 흐름
 
-| CLI 명령 | 주요 경로 | service 모듈 |
+| CLI 명령 | 주요 경로 | service 파일 (`service/` 아래) |
 | --- | --- | --- |
-| `search airports` | GraphQL `autocompleteLocations` 1회 | `airport` |
-| `search flights` (편도·왕복·다구간) | 공항 해석(입력마다 `autocompleteLocations` 1회) → `route_kind` 로 국제선·국내선 가름 → `bookingPartners`(하루 한 번, 아래 판매처 이름) → `searchFlights` SSE 1회 (끝까지 읽음) | `airport` → `flight` |
-| `search flights` (국내선 편도·왕복) | 공항 해석 → `bookingPartners`(하루 한 번) → `/flight/domestic/searchFlights` SSE 1회(가는 편), 왕복이면 캐시 조회 1회(오는 편) | `airport` → `domestic` |
-| `flight` | `searchFlights` 캐시 조회(`selectedItineraries`) 1회 → GraphQL `getOtaList` 1회 → 출력한 판매처마다 `getPriceTransparency` 1회 (조회 주소가 있는 곳만, 같은 판매처·주소는 1회). 캐시가 만료됐으면 새 검색 1회 + 캐시 조회 1회 더 | `flight` |
-| `flight` (국내선 편 1~2개, ID 가 `D-` 로 시작) | `bookingPartners`(하루 한 번) → 편마다 국내선 캐시 조회 1회(만료면 새 검색) → GraphQL `bookingOptions`(DOMESTIC) 1회 | `domestic` |
-| `calendar` (달·`--depart`·`--anytime`) | 공항 해석 2회 → GraphQL `minPricesByDate` 1회 (세 방식 모두 요청 하나, 변수만 다르다) | `airport` → `calendar` |
-| `explore` | 공항 해석 1회 → GraphQL `minPricesByDestination` 1회 (`size` 없이 전부) | `airport` → `explore` |
-| `price-history` (국제선만) | 공항 해석(입력마다 1회) → GraphQL `priceGraph` 1회 (사이트 오퍼레이션 `GET_PRICE_GRAPH`) | `airport` → `price_graph` |
+| `search airports` | GraphQL `autocompleteLocations` 1회 | `airport.py` |
+| `search flights` (편도·왕복·다구간) | 공항 해석(입력마다 `autocompleteLocations` 1회) → `route_kind` 로 국제선·국내선 가름 → `bookingPartners`(하루 한 번, 아래 판매처 이름) → `searchFlights` SSE 1회 (끝까지 읽음) | `airport.py` → `flight/search.py` |
+| `search flights` (국내선 편도·왕복) | 공항 해석 → `bookingPartners`(하루 한 번) → `/flight/domestic/searchFlights` SSE 1회(가는 편), 왕복이면 캐시 조회 1회(오는 편) | `airport.py` → `domestic/search.py` |
+| `flight` | `searchFlights` 캐시 조회(`selectedItineraries`) 1회 → GraphQL `getOtaList` 1회 → 출력한 판매처마다 `getPriceTransparency` 1회 (조회 주소가 있는 곳만, 같은 판매처·주소는 1회). 캐시가 만료됐으면 새 검색 1회 + 캐시 조회 1회 더 | `flight/detail.py` (판매처 운임 조건은 `flight/fare_rules.py`) |
+| `flight` (국내선 편 1~2개, ID 가 `D-` 로 시작) | `bookingPartners`(하루 한 번) → 편마다 국내선 캐시 조회 1회(만료면 새 검색) → GraphQL `bookingOptions`(DOMESTIC) 1회 | `domestic/detail.py` |
+| `calendar` (달·`--depart`·`--anytime`) | 공항 해석 2회 → GraphQL `minPricesByDate` 1회 (세 방식 모두 요청 하나, 변수만 다르다) | `airport.py` → `calendar/calendar.py` |
+| `explore` | 공항 해석 1회 → GraphQL `minPricesByDestination` 1회 (`size` 없이 전부) | `airport.py` → `explore/explore.py` |
+| `price-history` (국제선만) | 공항 해석(입력마다 1회) → GraphQL `priceGraph` 1회 (사이트 오퍼레이션 `GET_PRICE_GRAPH`) | `airport.py` → `price_graph/price_graph.py` |
 
 국내선 편 ID 는 `D-<성인><소아><유아>-<Y|C|A>-…` 이고 조건 칸은 검색에 쓴 좌석이다. 좌석 전체로 찾았으면(국내선 기본) `A`, `--cabin` 으로 찾았으면 `Y`·`C` 다. 편의 좌석 등급은 ID 끝 글자(`.L`·`.C` 등)에 있어, 같은 좌석 전체 검색의 비즈니스석 가는 편과 일반석 오는 편도 같은 검색으로 읽혀 함께 `flight` 에 넣을 수 있다.
 
@@ -113,7 +113,7 @@
 - **출발 시각 필터**(`--depart-time`·`--return-time`): `filter.departureTime` 은 구간마다 출발 시각 칸 이름 목록이다
   (`[["06:00-09:00", "09:00-12:00"], []]`, 빈 목록은 그 구간을 거르지 않는다). 칸은 사이트 `_app` 번들의 출발시각 필터와 같은 `00:00-06:00`·
   `06:00-09:00`·`09:00-12:00`·`12:00-15:00`·`15:00-18:00`·`18:00-21:00`·`21:00-24:00` 이라 CLI 경계도 이 칸에 맞춘다
-  (`core.flight.DEPART_HOUR_BOUNDARIES`, 칸 이름은 `service.common.hour_slots`). 2026-10-21 실측: ICN→NRT 11/15 06~12시 50건이 모두 06:10~11:20,
+  (`core.flight.DEPART_HOUR_BOUNDARIES`, 칸 이름은 `service.common.search.hour_slots`). 2026-10-21 실측: ICN→NRT 11/15 06~12시 50건이 모두 06:10~11:20,
   ICN↔TYO 왕복 가는 편 06~12시·오는 편 18~24시 10건이 07:30~08:10·18:45~20:00, 가는 편만 걸면 오는 편은 10:55~14:00 로 걸리지 않았다.
 - 마지막 이벤트 구조: `uniqueId`, `isExpired`, `status`, `itineraries[]`, `fareMappings[]`, `popularFlights[]`. 새 검색·캐시 조회·만료된 캐시
   조회 모두 `status` 가 오고 국내선 검색도 그렇다 (2026-10-17 실측). 그래서 `status`·`isExpired` 가 둘 다 없는 마지막 이벤트는 에러 본문 같은 것으로 보고
@@ -139,7 +139,7 @@
   없다. `--card` 가 `true` 로 보낸다 (웹 기본). 웹은 키를 빼지 않고 늘 넣어 보내며 기본이 `true` 다 (2026-11-28 웹 대조: `_app` 번들 `hasCardBenefitFilter` 기본 true, 662 청크 `hasCardBenefit:D`, 새 프로필 결과 화면에서 카드혜택 체크됨). 2026-11-27 ICN↔NRT 실측: 켜면 40건 모두 카드 할인 운임이 있었고, 끄면 0건이었다.
 - **이벤트 할인(`promotionTotalFare`)**: 승객 유형 운임(`adult`·`child`·`infant`)마다 `totalFare`(정가) 옆에 `promotionTotalFare` 가 올 수 있다 (웹의 'N만원 할인').
   웹 번들 함수와 같이 할인가가 0 보다 크면 할인가, 아니면 정가를 쓴다 (`_shown_fare`). 합계는 승객 유형별 1인 운임 × 수의 합이다. 대표 가격·`offers` 는 이 값이고,
-  정가는 `totalFare` 그대로 `regular_*` 로 낸다 (`_regular_fields`, 할인이 있는 항공권만. `--full`).
+  정가는 `totalFare` 그대로 `regular_*` 로 낸다 (`regular_fields`, 할인이 있는 항공권만. `--full`).
 - 검색 결과의 `reservationUrl` 은 늘 빈 문자열이다 (7,830개 모두). 예약 링크는 아래 캐시 조회에서 채워진다.
 - **발권 전용 항공사 편은 운항 항공사를 알 수 없다.** 코드셰어 편은 `operatingCarrier` 로 운항 항공사를 알려 주지만(`KE5721` → `OZ`), `H1`(한 에어
   시스템, 다른 항공사 편을 대신 발권하는 코드)은 `operatingCarrier` 도 H1 자신이다. 2026-11-06 ICN↔OSA 왕복 응답의 H1 6편은 모두 제주항공 편과
@@ -188,7 +188,7 @@
    - 응답에 판매처 연락처(`csInfo`)·사업자 정보가 있지만 내보내지 않는다.
 3. **결제당일 무료취소 표시**: `getOtaList` 의 `otaList` 에 `refundPolicy(searchType: INTERNATIONAL){isFreeSameDayRefundable}` 를 더해 받는다 (국내선은 `combined`·`otaList` 둘 다 `refundPolicy(searchType: DOMESTIC)`). 웹 국제선 상세 번들(`nm`)은 이 값과 검색 운임(`fares[]`)의 `isFreeSameDayRefundable` 가 모두 참일 때만 "결제당일 무료취소" 를 단다. 출력 `same_day_free_cancel: true` 는 같은 조건이고(`same_day_free_cancel`), 아니면 키가 없다. 국내선은 판매처 `refundPolicy` 가 참이고 그 운임이 파는 편의 좌석이 환불불가 특가석(`NON_REFUNDABLE_SEAT_CLASS` = `NR`)이 아닐 때다. 판매처 한 곳이 모든 편을 파는 운임은 고른 편 모두, 따로 예약하는 조합 줄은 `combined_fares`·`flights` 를 순서대로 묶은 판매처 코드→좌석 표로 그 줄의 편을 판정하고 표에 없으면 키가 없다. `NR` 은 웹 `_app` 청크(모듈 11054)의 enum `NON_REFUNDABLE="NR"` 로 확인했다 (2026-12-01). 요청은 늘지 않는다 (같은 쿼리에 필드만 더했다). 덤 칸이라 그 칸만의 GraphQL 부분 에러(`errors[].path` 에 `refundPolicy`, `data` 는 옴)는 명령을 실패시키지 않는다 (`unwrap_ota_list`): 판매처 목록을 그대로 쓰고 `same_day_free_cancel` 을 빼며 `결제당일 무료취소 표시를 받지 못해 same_day_free_cancel 없이 냈습니다` 로 알린다. `path` 가 없거나 다른 칸 에러가 섞이면 전처럼 `UPSTREAM_ERROR` 다 (2026-12-05 리뷰. 이 부분 에러는 실측에서 본 적이 없고 GraphQL 표준 모양으로 다룬다).
 4. **판매처 운임 조건**(국제선, 사이트 오퍼레이션 `getPriceTransparency`, 루트 필드 `priceTransparency`, action id `price_transparency`): 변수는 검색 운임(`fares[]`)의 `priceTransparencyUrl`·`priceTransparencyUrlSig` 와 판매처 코드(`otaId`)다. 응답의 `tag`(위탁·기내 수하물 `checked`·`cabin` 의 `identified`·`available`·`quantity`·`weight`, 환불·변경 `cancel`·`change` 의 `identified`·`available`·`isFeeNeeded`, `isMileageAvailable`, `isSeatSelectionAvailable`. 이 둘은 참일 때만 낸다: 웹도 참일 때만 태그를 그리고, 2026-12-01 BX265 판매처 7곳 중 false 6곳은 `detail` 이 비었거나 `detail.policy.mileage`·`additionalServices` 가 null 이라 false 는 판매처가 알리지 않은 것이다)와 `detail`(상세규정)을 읽는다. 웹은 `detail` 이 비면 `tag` 가 와 있어도 아무것도 그리지 않으므로 baenggipyo 도 그때 `fare_rules` 키를 뺀다 (2026-12-01 BX265 ICN→NRT 12-17: 판매처 15곳 중 조회 주소가 있는 곳 7곳, `detail` 이 온 곳 2곳(NOL "무료 위탁수하물 1개(15kg) / 환불정보 확인필요", 내일투어). `detail` 이 빈 하나투어·롯데관광·트래블버킷·투어비스는 `tag.cancel` 이 "환불 가능·수수료 없음" 으로 와서 그대로 내면 웹에 없는 "환불가능" 이 된다). `identified` 가 참이 아니면 모름(`null`)이고, 참인데 `available`·`quantity` 중 하나라도 없으면(`available: true` 에 `quantity: null`·무게만 있어도) 웹도 "불포함" 이라 개수 0 이다. 무게는 개수가 1 이상일 때만 낸다 (웹도 그때만 무게를 그린다). 무료 기한(`cancelFeePeriod`·`changeFeePeriod`)·수수료 금액은 값을 본 적이 없어 형식을 모르고 외화일 수 있어 내지 않는다 (쿼리에서도 받지 않는다). 상세규정 표(`detail[].policy`)도 내지 않는다.
-   - 출력에 나가는 판매처 운임(광고 운임 제외) 중 조회 주소가 있는 운임마다 한 번, 같은 판매처 코드·주소는 한 번이다 (`_with_fare_rules`). 한 판매처의 운임마다 주소가 같은지는 확인하지 못했다. 다르면 같은 판매처를 여러 번 부르지만 상한은 출력한 운임 수(`--limit`)다.
+   - 출력에 나가는 판매처 운임(광고 운임 제외) 중 조회 주소가 있는 운임마다 한 번, 같은 판매처 코드·주소는 한 번이다 (`with_fare_rules`). 한 판매처의 운임마다 주소가 같은지는 확인하지 못했다. 다르면 같은 판매처를 여러 번 부르지만 상한은 출력한 운임 수(`--limit`)다.
    - 판매처 목록은 이미 받은 뒤라 조회 실패로 명령을 실패시키지 않는다. 응답 상태 오류(`HTTPStatusError`)·형식 오류·GraphQL 에러는 그 판매처·주소만 건너뛰고(`판매처 운임 N개의 조건(수하물·환불)을 받지 못해 fare_rules 없이 냈습니다`), 요청 제한·전송 오류(`TransportError`, 시간 초과 포함)·요청 제한이 아닌 `BaenggipyoError`(재시도가 첫 화면을 다시 열다 난 브라우저·첫 화면 에러)는 같은 길로 더 보내도 같아 남은 조회를 멈춘다. 건너뛰는 실패가 성공 없이 연달아 3번(`MAX_FARE_RULE_FAILURES_IN_A_ROW`)이어도 멈춘다 (서버가 계속 오류를 주면 판매처·주소 쌍 수만큼 헛요청이 나가서다, 2026-12-01 리뷰). 멈춤 안내는 `요청 제한에 닿아`/`연결 오류·시간 초과로`/`브라우저 오류로`/`조회가 연달아 실패해` + `판매처 운임 N개의 조건(수하물·환불)은 받지 못했습니다` 이고, 요청 제한이면 끝에 `(N초 뒤 다시 부르면 받을 수 있습니다)`(에러의 `retry_after_seconds`)를 붙인다. 두 안내의 N 은 출력 운임 중 그 판매처·주소가 건너뛰어졌거나 아직 묻지 않은 줄의 수다 (판매처 곳 수로 세면 한 판매처의 주소 하나만 실패해도 `fare_rules` 가 붙은 줄이 있는 판매처까지 셌다, 2026-12-05 리뷰). 0 이면 내지 않는다. 첫 화면 5xx(`EntryStatusError`)는 `HTTPStatusError` 라 건너뛰는 쪽이다. 리뷰 오탐 (2026-12-01): 환불·변경의 `identified` 참·`available` 거짓·null 을 불가로 내는 것은 웹 환불·일정변경 태그와 같다.
    - `fare_rules` 가 있는 운임의 `baggage_included` 는 위탁 수하물 개수를 따르고, 위탁 수하물을 모르면(`identified` 가 참이 아님) 검색 운임의 `baggageFeeType` 이 알려 줘도 `null` 이다. 그 운임이 대표 운임이면 맨 위 `baggage_included` 도 같은 값이다.
      웹 근거: 국제선 상세 페이지 청크(`pages/flights/international/detail/[...routes]`, 빌드 `eN60pejOGEeIP2jtKHX1f`)의 위탁 수하물 태그 함수 `nP` 는 `detail` 이 있을 때(`hasPriceTransparency = detail.length > 0`) `tag.checked.identified` 가 참이면 `available && quantity` 일 때만 "무료 위탁수하물 N개(Wkg)", 아니면 "위탁수하물 불포함", 참이 아니면 "위탁수하물 포함여부 확인필요" 를 그리고 검색 운임의 `baggageFeeType` 은 `detail` 이 없을 때만 쓴다. 기내 수하물 `nw` 도 같은 꼴이다 (2026-12-05 확인). 리뷰 오탐 (2026-12-05): 판매처가 모를 때 검색 값을 지우는 것, `available: true`·`quantity: null` 을 불포함으로 내는 것은 이 웹 동작과 같다.

@@ -10,14 +10,14 @@
 
 ## 명령과 요청 흐름
 
-| CLI 명령 | 주요 경로 | service 모듈 |
+| CLI 명령 | 주요 경로 | service 파일 (`service/` 아래) |
 | --- | --- | --- |
-| `search airports` | `GET /g/autosuggest-search/api/v1/search-flight/KR/ko-KR/{검색어}` 1회 | `airport` |
-| `search flights` (편도·왕복·다구간) | 공항 해석(입력마다 자동완성 1회) → `POST /g/radar/api/v2/web-unified-search/` → 완료까지 `GET …/{sessionId}` 폴링 | `airport` → `flight` |
-| `flight` | 같은 조건으로 다시 검색(POST + 폴링)해 항공권·여정·셀프 환승을 정한 뒤, 그 검색 세션으로 `POST /g/sonar/v3/itinerary/details` 1회 → 완료까지 `POST …/details/poll` 폴링으로 판매처 운임과 대표 가격을 받는다 ([판매처 가격](#판매처-가격-sonar-상세)). 한 번에 radar 2~5 + sonar 1~6회 | `flight` |
-| `calendar` | 공항 해석 2회 → `POST /g/search-intent/v1/pricecalendar` 1회 (편도 날짜별) | `airport` → `calendar` |
-| `explore` | 공항 해석 1회 → 검색 API 에 목적지 `everywhere`, `targetGeoLevel: city` 로 1회 (결과가 바로 완료) | `airport` → `explore` |
-| `deals` | 공항 해석 1회 → `POST /g/explore-pricing-service/v1alpha/suggested-destinations` 1회 ([평소보다 싼 도시](#평소보다-싼-도시-suggested-destinations)) | `airport` → `deals` |
+| `search airports` | `GET /g/autosuggest-search/api/v1/search-flight/KR/ko-KR/{검색어}` 1회 | `airport.py` |
+| `search flights` (편도·왕복·다구간) | 공항 해석(입력마다 자동완성 1회) → `POST /g/radar/api/v2/web-unified-search/` → 완료까지 `GET …/{sessionId}` 폴링 | `airport.py` → `flight/search.py` |
+| `flight` | 같은 조건으로 다시 검색(POST + 폴링)해 항공권·여정·셀프 환승을 정한 뒤, 그 검색 세션으로 `POST /g/sonar/v3/itinerary/details` 1회 → 완료까지 `POST …/details/poll` 폴링으로 판매처 운임과 대표 가격을 받는다 ([판매처 가격](#판매처-가격-sonar-상세)). 한 번에 radar 2~5 + sonar 1~6회 | `flight/detail.py` → `flight/sonar.py` |
+| `calendar` | 공항 해석 2회 → `POST /g/search-intent/v1/pricecalendar` 1회 (편도 날짜별) | `airport.py` → `calendar/calendar.py` |
+| `explore` | 공항 해석 1회 → 검색 API 에 목적지 `everywhere`, `targetGeoLevel: city` 로 1회 (결과가 바로 완료) | `airport.py` → `explore/explore.py` |
+| `deals` | 공항 해석 1회 → `POST /g/explore-pricing-service/v1alpha/suggested-destinations` 1회 ([평소보다 싼 도시](#평소보다-싼-도시-suggested-destinations)) | `airport.py` → `deals/deals.py` |
 
 ## 소스 고유 구현
 
@@ -89,12 +89,12 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
   실측 (인천→나리타 2027-01-12 편도): 켜지 않으면 172~187건, 둘 다 켜면 482~487건, 출발 쪽만 켜면 281건. 가격순 앞 50건은 ICN→NRT 36, GMP→HND 7, ICN→HND 4, GMP→NRT 2, ICN→IBR 1건이었다.
   직항·경유 횟수·소요시간·항공사·동맹·경유 공항 제외·출발 시각대 조건과 정렬은 주변 공항 항공권에도 똑같이 건다. 도시로 검색해도 된다 (`서울 도쿄` + 둘 다 켬 357건). 검색한 공항과 공항이 다른 항공권이 보여 주는 결과에 있으면 `notes` 로 그 수를 알린다 (`_differs_from_search`. 검색한 쪽이 공항일 때만 견준다).
   도시로 검색한 쪽은 그 도시의 공항 목록을 몰라 견줄 기준이 없어, 주변 공항을 켠 쪽을 도시로 검색했으면 "그 도시 밖의 공항이 올 수 있다" 는 안내를 따로 붙인다 (2026-12-12 리뷰: 서울→도쿄 + 주변 공항에 인천→이바라키가 왔고, 주변 공항을 끈 같은 검색 앞 50건에는 IBR 이 없었다). 검색한 공항과 다른 항공권 수를 알리는 안내가 이미 붙었으면 도시 쪽 안내 끝에 "journeys 의 공항 코드를 확인하세요" 가 다시 붙지 않는다.
-  다구간 + 주변 공항은 검색과 상세가 같은 검사(`_reject_nearby_multi_city`)로 막는다 (손으로 고친 ID 의 `n` 칸도 `INVALID_ARGUMENT`). `--child-age` 로 준 검색의 승객 수 오류는 `--child-age` 를 가리킨다 (2세 미만은 유아로 센다고 알린다).
+  다구간 + 주변 공항은 검색과 상세가 같은 검사(`reject_nearby_multi_city`)로 막는다 (손으로 고친 ID 의 `n` 칸도 `INVALID_ARGUMENT`). `--child-age` 로 준 검색의 승객 수 오류는 `--child-age` 를 가리킨다 (2세 미만은 유아로 센다고 알린다).
 - 응답 `context.status` 가 `incomplete` 면 `context.sessionId` 로 `GET /g/radar/api/v2/web-unified-search/{sessionId}` 를 다시 부른다.
   사이트의 간격: 처음 4번 1초, 8번까지 2초, 12번까지 3초, 그 뒤 4초. 첫 요청 60초가 지나면 멈춘다. 실측: 성인 1명 편도는 첫 폴링(약 1초)에,
   성인 2명은 4번째(약 4초)에 `complete` (결과 184개, 마지막 응답 2.1MB).
   폴링 응답마다 `context` 에 `status`·`sessionId` 가 다시 온다 (김포↔광주 왕복 POST 1 + 폴링 3, 2026-10-11). 그래도 `sessionId` 가 빠지면 처음 받은 값으로
-  계속 묻고, 완료는 `status: complete` 로만 판정한다 (`service/common.py` `run_search`).
+  계속 묻고, 완료는 `status: complete` 로만 판정한다 (`service/common/polling.py` `run_search`).
   세션 ID 를 한 번도 받지 못했거나(빈 문자열 포함), 진행 중(`incomplete`)도 완료도 아닌 응답(`context`·`status` 가 빠졌거나 모르는 값)이 오면 더 묻지 못해
   미완료로 끝낸다. 시간 상한에 멈춘 것과 달리 다시 불러도 같으므로 `notes` 에 그 까닭을 적고, `flight` 는 `SEARCH_INCOMPLETE`(잠시 뒤 다시) 대신
   `PARSE_ERROR`(`reason`: `SESSION_ID_MISSING`·`SEARCH_STATUS_UNKNOWN`)로 낸다. 시간 상한으로 알리면 매일 API 감시도 고장이 아닌 확인 못 함으로 보아
@@ -129,9 +129,9 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 
 `flight` 의 판매처 운임(`offers`)과 대표 가격(`total_price_krw`·`price_per_adult_krw`·`cheapest_seller`·`seller_count`)은 웹 상세(예약) 패널이 쓰는 sonar 에서 받는다. radar 검색 결과의 판매처 운임은 같은 때 봐도 웹 상세 화면과 가격·판매처가 달랐다 (2026-11-29 실측: 인천↔나리타 왕복 ZG44/ZG45 트립닷컴 radar 325,600원 / sonar 316,700원, TW245/ZE610 판매처 radar 10곳 / sonar 9곳, 조합 운임의 이스타 구간 radar 337,500원 / sonar 302,500원).
 
-- **흐름**: radar 검색을 다시 돌려(검색 1 + 폴링) 항공권이 있는지와 여정(`journeys`)·`self_transfer`·`url` 을 정하고, 그 검색 세션(radar 다시 검색에서 받은 마지막 세션 ID. 마지막 폴링 응답이 새 값을 주면 그 값, 빠뜨리면 앞에서 받은 값. `searchSessionId`)으로 `POST /g/sonar/v3/itinerary/details` 1회 + 완료(`pollingCompleted`)까지 `POST /g/sonar/v3/itinerary/details/poll` 폴링을 부른다 (`_run_sonar`). 웹도 검색 결과에서 항공권을 누르면 이렇게 한다. radar 를 빼지 않은 까닭은 셀프 환승 경고(`self_transfer`)를 radar `isSelfTransfer` 로 정확히 내려는 것이다 (사용자 결정 2026-11-29. sonar 에서는 셀프 환승 표시가 어디 오는지 확인하지 못했다).
+- **흐름**: radar 검색을 다시 돌려(검색 1 + 폴링) 항공권이 있는지와 여정(`journeys`)·`self_transfer`·`url` 을 정하고, 그 검색 세션(radar 다시 검색에서 받은 마지막 세션 ID. 마지막 폴링 응답이 새 값을 주면 그 값, 빠뜨리면 앞에서 받은 값. `searchSessionId`)으로 `POST /g/sonar/v3/itinerary/details` 1회 + 완료(`pollingCompleted`)까지 `POST /g/sonar/v3/itinerary/details/poll` 폴링을 부른다 (`run_sonar`). 웹도 검색 결과에서 항공권을 누르면 이렇게 한다. radar 를 빼지 않은 까닭은 셀프 환승 경고(`self_transfer`)를 radar `isSelfTransfer` 로 정확히 내려는 것이다 (사용자 결정 2026-11-29. sonar 에서는 셀프 환승 표시가 어디 오는지 확인하지 못했다).
 - **radar 를 끝까지 묻는 까닭**: 2026-11-29 실측 1건에서 그 항공권은 첫 radar 응답에 이미 있었고 여정·셀프 환승 값이 완료 응답과 같았다 (멈췄으면 2회를 아꼈다). 하지만 끝나지 않은 검색 세션으로 sonar 를 물어도 되는지는 시험하지 않아 radar 는 지금처럼 완료까지 묻는다 (미확인).
-- **요청 수**: 한 번에 radar 다시 검색 2~5회(POST 1 + 폴링, 자동완성 없음) + sonar 1~6회(상세 1 + 폴링 많아야 5, 첫 응답이 바로 완료면 1회)로 보통 3~11회다 (큰 검색을 다시 돌면 radar 가 더 든다. 실측: 2026-11-29 ICN→NRT 편도 8회(radar 3 + sonar 5), 앞서 왕복 1건 7회, 28초). `search flights` 보다 요청이 더 든다. sonar 폴링 하나가 요청 시간 상한(20초)을 넘으면 공용 재시도(시간 초과 포함 모두 3번)로 요청이 더 들고 40초를 넘길 수 있다. 출력은 맞다: 40초 상한은 요청을 보내기 전에만 본다(radar 폴링과 같다)이고, 재시도가 다 실패하면 받은 운임을 그대로 내며 '판매처 가격 갱신 요청이 실패해 멈춰…' 를 알린다 (리뷰 오탐 2026-11-29, 코드 자리 `flight.py` 에 주석이 있다).
+- **요청 수**: 한 번에 radar 다시 검색 2~5회(POST 1 + 폴링, 자동완성 없음) + sonar 1~6회(상세 1 + 폴링 많아야 5, 첫 응답이 바로 완료면 1회)로 보통 3~11회다 (큰 검색을 다시 돌면 radar 가 더 든다. 실측: 2026-11-29 ICN→NRT 편도 8회(radar 3 + sonar 5), 앞서 왕복 1건 7회, 28초). `search flights` 보다 요청이 더 든다. sonar 폴링 하나가 요청 시간 상한(20초)을 넘으면 공용 재시도(시간 초과 포함 모두 3번)로 요청이 더 들고 40초를 넘길 수 있다. 출력은 맞다: 40초 상한은 요청을 보내기 전에만 본다(radar 폴링과 같다)이고, 재시도가 다 실패하면 받은 운임을 그대로 내며 '판매처 가격 갱신 요청이 실패해 멈춰…' 를 알린다 (리뷰 오탐 2026-11-29, 코드 자리 `service/flight/sonar.py` 에 주석이 있다).
 - **폴링**: radar 검색 폴링과 같은 늘어나는 간격(`POLL_WAITS` 2·3·5·8·12초, `poll_wait_seconds`)이다. 고정 2초면 서버가 바로 답할 때 40초에 11회를 썼다. 첫 응답 뒤 40초(`SONAR_POLL_SECONDS`)가 상한이다. 서버가 폴링 응답을 붙잡고 있다 주는 일이 있어 폴링 한 번이 8~17초 걸렸고, 조합 운임 왕복은 폴링 2번·25초에 끝났다 (2026-11-29). 상한에 멈추면 받은 데까지 내고 `notes` 로 알린다.
 - **헤더**: 웹 실측대로 `Grpc-Metadata-x-Skyscanner-ChannelId: banana`, `Grpc-Metadata-x-Skyscanner-ViewId`, `Grpc-Metadata-x-Skyscanner-DeviceDetection-IsMobile: false`, `…IsTablet: false` 를 붙인다 (`sonar_header`). radar 의 `X-Skyscanner-*` 헤더는 붙이지 않고 시장·통화·로캘은 본문 `userPreferences` 로 보낸다. 로그인 없이 호출된다. 검색 세션 ID 없이 보내도 200 에 판매처가 왔지만 웹처럼 보낸다. 세션 ID·`bookingSessionId`·`token` 은 출력하지 않는다.
 - **금액**: `UNIT_CENTI` 문자열이라 100 으로 나눠 올림한 원 정수다 (2026-11-29 웹 번들 대조: sonar 금액을 store 에 넣는 Bootstrap 청크 모듈 23924 `up(price, false)` 는 `Number(amount)/100` 로 나누기만 하고, 상세 패널(DetailsPanel·DetailsPanel-Acorn)이 판매처 행 가격을 224 청크 모듈 71926 `$a` → `vv`(4695 청크 formatCurrency, `Math.ceil`)로 그린다. 결과 카드와 같은 함수다). 여러 승객이면 모든 승객 합계다 (성인 2명 실측 828,600원, `price_per_adult_krw` 는 성인 1명일 때만).
@@ -204,7 +204,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
   가격 없음(0 이하·빈 값)과 읽을 수 없음(KRW 가 아니거나 단위가 다름)을 가르고, 지표 가격이 없는 도시와 읽을 수 없는 도시는 빼고 각각 `notes` 로 알린다. 낼 도시가 없는데 읽을 수 없는 도시가 있으면 `PARSE_ERROR`(`reason: PRICE_UNREADABLE`)다.
   빈 결과 안내는 도시를 주지 않은 것과 도시는 줬지만 모두 지표 가격이 없는 것을 가르고, `--direct` 면 직항 때문일 수 있다고 알린다. 도시·나라 이름과 코드의 빈 글자는 `null` 로 낸다 (이 세 갈래도 실제 응답에서는 보지 못했고 값을 바꿔 넣어 태웠다).
 - **지표 가격은 그 달 최저가가 아니다.** 2026-12-12 서울 2027-01 왕복을 같은 때 `explore --round-trip` 과 견주니 같은 도시 31곳 중 26곳은 같고 5곳이 달랐다 (가오슝 254,372 / 250,463, 홍콩 272,700 / 271,197, 푸꿕 298,904 / 300,292, 다낭 308,383 / 305,003, 호치민시티 325,035 / 310,903. 앞이 `deals`). 그래서 출력 필드는 `min_price_per_adult_krw` 가 아니라 `indicative_price_per_adult_krw` 다 (사용자 결정 2026-12-12).
-  `deals` 는 기본이 왕복이고 `explore` 는 기본이 편도라 안내·hint 는 왕복이면 `explore` 에 `--round-trip` 을, 직항이면 `--direct` 도 주라고 알린다. `explore` 는 `--month` 를 주지 않으면 언제든(약 1년)이라 같은 달 `--month` 도 늘 알린다 (2026-12-12 리뷰: 달 없이 안내대로 부르니 서울 왕복 제주가 1월 54,196원이 아니라 44,402원으로 나왔다). 스카이스캐너 `calendar` 는 편도만 되고 `--direct` 가 없어 고른 도시의 날짜 확인도 왕복·직항이면 `calendar` 대신 그 달 날짜로 `search flights`(직항이면 `--direct` 를 줘서)를 권하고, 편도일 때만 `calendar`(같은 달 `--month`)로 날짜를 찾게 한다. 이 날짜 확인 문구는 `explore` 와 같은 함수(`service/common.py` `find_dates_phrase`)로 만든다. `explore --direct` 도 같은 까닭으로 `calendar` 를 권하지 않는다 (2026-12-12 리뷰: 인천 편도 2027-01 에서 직항보다 경유가 싼 도시가 45곳, 타이베이 직항 149,602원·경유 130,701원). 이 안내는 출력 규약의 추정가 안내 하나로 도시가 있으면 한 줄이다 (추정가·날짜 확인·고른 도시만·`--limit`·explore 문구를 이어 쓴다. 도시가 없으면 이유 줄 하나만 나온다). `--limit` 이 이미 상한(50)이면 "늘리면 더 온다" 는 말을 붙이지 않는다.
+  `deals` 는 기본이 왕복이고 `explore` 는 기본이 편도라 안내·hint 는 왕복이면 `explore` 에 `--round-trip` 을, 직항이면 `--direct` 도 주라고 알린다. `explore` 는 `--month` 를 주지 않으면 언제든(약 1년)이라 같은 달 `--month` 도 늘 알린다 (2026-12-12 리뷰: 달 없이 안내대로 부르니 서울 왕복 제주가 1월 54,196원이 아니라 44,402원으로 나왔다). 스카이스캐너 `calendar` 는 편도만 되고 `--direct` 가 없어 고른 도시의 날짜 확인도 왕복·직항이면 `calendar` 대신 그 달 날짜로 `search flights`(직항이면 `--direct` 를 줘서)를 권하고, 편도일 때만 `calendar`(같은 달 `--month`)로 날짜를 찾게 한다. 이 날짜 확인 문구는 `explore` 와 같은 함수(`service/common/text.py` `find_dates_phrase`)로 만든다. `explore --direct` 도 같은 까닭으로 `calendar` 를 권하지 않는다 (2026-12-12 리뷰: 인천 편도 2027-01 에서 직항보다 경유가 싼 도시가 45곳, 타이베이 직항 149,602원·경유 130,701원). 이 안내는 출력 규약의 추정가 안내 하나로 도시가 있으면 한 줄이다 (추정가·날짜 확인·고른 도시만·`--limit`·explore 문구를 이어 쓴다. 도시가 없으면 이유 줄 하나만 나온다). `--limit` 이 이미 상한(50)이면 "늘리면 더 온다" 는 말을 붙이지 않는다.
 - 실측 (2026-12-12 서울 2027-01 왕복 기본): 제주 54,597원 / 평소 63,466원, 다낭 291,100 / 368,792, 도쿄 319,522 / 327,624, 나트랑 319,895 / 420,251. 인천 편도 `--direct --limit 30` 은 21곳이었다. 국내 도시(제주)도 오고 공항 출발(ICN)과 도시 출발(SEL·청주 CJJ) 모두 된다.
 - 매일 API 감시의 `skyscanner-international` 묶음이 `평소보다 싼 도시 인천 출발` 로 부른다 (`scripts/monitor/api_check.py`).
 
@@ -247,7 +247,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
   1~2KB 라 `flight --limit`(기본 10)으로 자른다.
 - **가격 없는 판매처 운임** (radar 검색 결과): `pricingOptions[]` 중 `unpricedType`(`itinerary_not_returned`·`partner_not_selected`)이 있는 운임은 `price.amount` 가 0 이다
   (ICN→LHR 1,312개 중 31개, 부산↔후쿠오카 3,375개 중 175개 모두. 대표 가격으로 쓰인 것은 없었다, 2026-10-11). 살 수 있는 가격이 아니라 `search flights` 의
-  `seller_count` 에서 빼고 (`_priced_options`), 판매처 운임이 **모두** 가격 없음인 항공권은 `search flights` 가 빼고 그 수를 `notes` 로 알린다.
+  `seller_count` 에서 빼고 (`priced_options`), 판매처 운임이 **모두** 가격 없음인 항공권은 `search flights` 가 빼고 그 수를 `notes` 로 알린다.
   `flight` 는 sonar 에서 같은 규칙으로 거른다 ([판매처 가격](#판매처-가격-sonar-상세)). ICN→BCN 203건에는 없었고(일부 운임만 가격 없음 36건) 대표 가격이 가격 없음 운임인 것도 없었다 (2026-10-11).
   ICN→BKK 12/4 편도 253건도 가격 없음 운임 49개(`itinerary_not_returned` 36, `partner_not_selected` 13)는 있었지만 대표 가격(`price.raw`)이 0 인
   항공권은 없었다 (2026-11-01). 그래서 대표 가격은 0 을 따로 거르지 않는다.
@@ -255,7 +255,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
   `flight` 는 sonar 운임의 판매처 ID(없으면 이름)로 서로 다른 판매처를 센다. sonar 는 같은 판매처가 원래 운임과 연결 운임을 둘 다 줄 수 있어 운임 수와 다를 수 있고, 그때는 `notes` 에 둘을 함께 쓴다 ([출력 계약](../output-contract.md)). 판매처를 알 수 없는 운임은 따로 하나로 센다 (리뷰 수정 2026-11-30).
   판매처 여러 곳에서 따로 예약하는 조합(아래)은 판매처 묶음 하나로 센다.
 - **대표 가격의 판매처**: `cheapest_seller` 는 `price.pricingOptionId` 와 운임 ID 가 같은 판매처 운임의 판매처다. 대표 가격에 운임 ID 가 없으면 어느
-  운임인지 모르므로 `null` 이다 (ID 가 없는 운임과 짝지으면 다른 판매처를 낸다, `_cheapest_option`).
+  운임인지 모르므로 `null` 이다 (ID 가 없는 운임과 짝지으면 다른 판매처를 낸다, `cheapest_option`).
 - **셀프 환승**: `isSelfTransfer: true` 는 표를 따로 사서 갈아타는 여정이라 연결편을 놓쳐도 보호받지 못하고 짐을 다시 부쳐야 할 수 있다. 출력에
   `self_transfer: true`(스카이스캐너 전용 필드, 아니면 키 없음)와 `notes` 경고로 낸다. ICN→BCN 203건은 모두 `false` 라 `true` 인 실제 응답은 아직
   보지 못했다 (2026-10-11). 보이면 노선과 수를 여기에 적는다.

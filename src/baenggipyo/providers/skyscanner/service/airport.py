@@ -1,5 +1,7 @@
 """공항·도시 이름과 IATA 코드 해석 (`search airports`, 다른 명령의 출발·도착지)."""
 
+
+
 from baenggipyo.core.flight import (
     Airport,
     AirportSearchResult,
@@ -10,19 +12,23 @@ from baenggipyo.core.place import (
     resolve_route,
 )
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
-from baenggipyo.providers.skyscanner.api.request.airport import (
+from baenggipyo.providers.skyscanner.api.models.request.airport import (
     SkyscannerAutosuggestSearchSearchFlightV1RequestParameterModel,
 )
-from baenggipyo.providers.skyscanner.api.response.airport import (
+from baenggipyo.providers.skyscanner.api.models.response.airport import (
     SkyscannerAutosuggestPlaceModel,
 )
-from baenggipyo.providers.skyscanner.service.common import (
-    KOREA_COUNTRY_ID,
+from baenggipyo.providers.skyscanner.service.common.models import (
     SkyscannerLeg,
     SkyscannerPlace,
 )
 
-from typing import NamedTuple
+from typing import (
+    NamedTuple,
+)
+
+
+KOREA_COUNTRY_ID: str = 'KR'
 
 
 def _is_city(place: SkyscannerAutosuggestPlaceModel) -> bool:

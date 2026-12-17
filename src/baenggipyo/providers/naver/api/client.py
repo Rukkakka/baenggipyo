@@ -24,60 +24,72 @@ from baenggipyo.core.http.retry import (
     log_retry_before_sleep,
     wait_retry_after,
 )
-from baenggipyo.providers.naver.api.request.airport import (
+from baenggipyo.providers.naver.api.models.request.airport import (
     AUTOCOMPLETE_LOCATIONS_QUERY,
     NaverAutocompleteLocationsRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.request.calendar import (
+from baenggipyo.providers.naver.api.models.request.calendar import (
     MIN_PRICES_BY_DATE_QUERY,
     NaverMinPricesByDateRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.request.common import (
+from baenggipyo.providers.naver.api.models.request.common import (
     BOOKING_PARTNERS_QUERY,
     NaverBookingPartnersRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.request.domestic import (
-    BOOKING_OPTIONS_DOMESTIC_QUERY,
-    NaverBookingOptionsDomesticRequestPayloadModel,
+from baenggipyo.providers.naver.api.models.request.domestic.common import (
     NaverFlightDomesticSearchFlightsRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.request.explore import (
+from baenggipyo.providers.naver.api.models.request.domestic.detail import (
+    BOOKING_OPTIONS_DOMESTIC_QUERY,
+    NaverBookingOptionsDomesticRequestPayloadModel,
+)
+from baenggipyo.providers.naver.api.models.request.explore import (
     MIN_PRICES_BY_DESTINATION_QUERY,
     NaverMinPricesByDestinationRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.request.flight import (
-    BOOKING_OPTIONS_QUERY,
-    PRICE_TRANSPARENCY_QUERY,
-    NaverBookingOptionsRequestPayloadModel,
+from baenggipyo.providers.naver.api.models.request.flight.common import (
     NaverFlightInternationalSearchFlightsRequestPayloadModel,
+)
+from baenggipyo.providers.naver.api.models.request.flight.detail import (
+    BOOKING_OPTIONS_QUERY,
+    NaverBookingOptionsRequestPayloadModel,
+)
+from baenggipyo.providers.naver.api.models.request.flight.fare_rules import (
+    PRICE_TRANSPARENCY_QUERY,
     NaverPriceTransparencyRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.request.price_graph import (
+from baenggipyo.providers.naver.api.models.request.price_graph import (
     PRICE_GRAPH_QUERY,
     NaverPriceGraphRequestPayloadModel,
 )
-from baenggipyo.providers.naver.api.response.airport import (
+from baenggipyo.providers.naver.api.models.response.airport import (
     NaverAutocompleteLocationsResponseModel,
 )
-from baenggipyo.providers.naver.api.response.calendar import (
+from baenggipyo.providers.naver.api.models.response.calendar import (
     NaverMinPricesByDateResponseModel,
 )
-from baenggipyo.providers.naver.api.response.common import (
+from baenggipyo.providers.naver.api.models.response.common import (
     NaverBookingPartnersResponseModel,
 )
-from baenggipyo.providers.naver.api.response.domestic import (
-    NaverBookingOptionsDomesticResponseModel,
+from baenggipyo.providers.naver.api.models.response.domestic.common import (
     NaverFlightDomesticSearchFlightsResponseModel,
 )
-from baenggipyo.providers.naver.api.response.explore import (
+from baenggipyo.providers.naver.api.models.response.domestic.detail import (
+    NaverBookingOptionsDomesticResponseModel,
+)
+from baenggipyo.providers.naver.api.models.response.explore import (
     NaverMinPricesByDestinationResponseModel,
 )
-from baenggipyo.providers.naver.api.response.flight import (
-    NaverBookingOptionsResponseModel,
+from baenggipyo.providers.naver.api.models.response.flight.common import (
     NaverFlightInternationalSearchFlightsResponseModel,
+)
+from baenggipyo.providers.naver.api.models.response.flight.detail import (
+    NaverBookingOptionsResponseModel,
+)
+from baenggipyo.providers.naver.api.models.response.flight.fare_rules import (
     NaverPriceTransparencyResponseModel,
 )
-from baenggipyo.providers.naver.api.response.price_graph import (
+from baenggipyo.providers.naver.api.models.response.price_graph import (
     NaverPriceGraphResponseModel,
 )
 from baenggipyo.providers.naver.api.stream import (
@@ -143,7 +155,7 @@ class NaverClient(BaseHTTPClient):
     API 는 `flight-api.naver.com` 하나다. 항공권 검색만 REST(SSE) `POST /flight/international/searchFlights`·
     `/flight/domestic/searchFlights` 이고, 공항
     자동완성·판매처·달력·어디든지·가격 변동은 `POST /graphql` 이다. GraphQL 인트로스펙션이 막혀 있어 쿼리 문자열은 사이트 번들의 것을
-    필요한 필드만 남겨 쓴다 (`api/request/`). GraphQL 실패는 HTTP 200 의 `errors` 로 오며 여기서 판정하지 않는다.
+    필요한 필드만 남겨 쓴다 (`api/models/request/`). GraphQL 실패는 HTTP 200 의 `errors` 로 오며 여기서 판정하지 않는다.
 
     action id 는 GraphQL 루트 필드 이름을 snake_case 로 쓴다 (`autocompleteLocations` → `autocomplete_locations`,
     사이트 오퍼레이션 이름이 `getOtaList` 인 `bookingOptions` → `booking_options`, `getPriceTransparency` 인 `priceTransparency` → `price_transparency`). REST 는 경로 세그먼트를 잇는다.

@@ -34,40 +34,40 @@ from baenggipyo.core.http.retry import (
     wait_retry_after,
 )
 from baenggipyo.core.ratelimit import RateLimitedError
-from baenggipyo.providers.skyscanner.api.request.airport import (
+from baenggipyo.providers.skyscanner.api.models.request.airport import (
     SkyscannerAutosuggestSearchSearchFlightV1RequestParameterModel,
 )
-from baenggipyo.providers.skyscanner.api.request.calendar import (
+from baenggipyo.providers.skyscanner.api.models.request.calendar import (
     SkyscannerSearchIntentPricecalendarV1RequestPayloadModel,
 )
-from baenggipyo.providers.skyscanner.api.request.common import (
+from baenggipyo.providers.skyscanner.api.models.request.common import (
     CURRENCY,
     LOCALE,
     MARKET,
     SkyscannerRadarWebUnifiedSearchPollV2RequestParameterModel,
     SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel,
 )
-from baenggipyo.providers.skyscanner.api.request.deals import (
+from baenggipyo.providers.skyscanner.api.models.request.deals import (
     SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaRequestPayloadModel,
 )
-from baenggipyo.providers.skyscanner.api.request.flight import (
+from baenggipyo.providers.skyscanner.api.models.request.flight.sonar import (
     SkyscannerSonarItineraryDetailsPollV3RequestPayloadModel,
     SkyscannerSonarItineraryDetailsV3RequestPayloadModel,
 )
-from baenggipyo.providers.skyscanner.api.response.airport import (
+from baenggipyo.providers.skyscanner.api.models.response.airport import (
     SkyscannerAutosuggestSearchSearchFlightV1ResponseModel,
 )
-from baenggipyo.providers.skyscanner.api.response.calendar import (
+from baenggipyo.providers.skyscanner.api.models.response.calendar import (
     SkyscannerSearchIntentPricecalendarV1ResponseModel,
 )
-from baenggipyo.providers.skyscanner.api.response.common import (
+from baenggipyo.providers.skyscanner.api.models.response.common import (
     SkyscannerRadarWebUnifiedSearchPollV2ResponseModel,
     SkyscannerRadarWebUnifiedSearchV2ResponseModel,
 )
-from baenggipyo.providers.skyscanner.api.response.deals import (
+from baenggipyo.providers.skyscanner.api.models.response.deals import (
     SkyscannerExplorePricingServiceSuggestedDestinationsV1alphaResponseModel,
 )
-from baenggipyo.providers.skyscanner.api.response.flight import (
+from baenggipyo.providers.skyscanner.api.models.response.flight.sonar import (
     SkyscannerSonarItineraryDetailsPollV3ResponseModel,
     SkyscannerSonarItineraryDetailsV3ResponseModel,
 )
@@ -237,7 +237,7 @@ class SkyscannerClient(BaseHTTPClient):
     def flight_search_header(self) -> dict[str, str]:
         # 웹 결과 화면의 항공권 검색이 `search_header` 에 더 붙이는 다섯 (2026-11-24 웹 실측). 어디든지 화면의 헤더는 확인하지 못해 어디든지 검색은 `search_header` 만 쓴다
         # 리뷰 오탐 (2026-11-24): Combined-Results-Rail·Ads-Sponsored 헤더로 기차(최상위 `rail`)·광고(`itineraries.creatives`)가 와도 결과·수에
-        # 섞이지 않는다. 항공권은 `itineraries.results` 만 읽고(`service/flight.py` 의 `response.itineraries.results`, 응답 모델에 `rail`·`creatives` 필드가
+        # 섞이지 않는다. 항공권은 `itineraries.results` 만 읽고(`service/flight/` 의 `search.py`·`detail.py` 모두 `response.itineraries.results`, 응답 모델에 `rail`·`creatives` 필드가
         # 없다) 두 키는 그와 따로 온다 (ICN→NRT·LON→PAR 실측: 둘 다 0건, results 수가 CLI 출력과 같음)
         return {
             **self.search_header,

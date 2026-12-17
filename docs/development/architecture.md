@@ -10,9 +10,9 @@ baenggipyo 의 계층 구조와, 명령 하나가 실행될 때 요청이 흐르
 
 ```
 cli/                 Typer 명령. 인자 검증 → service 호출 → emit / handle_errors
- └─ providers/<source>/service/     여러 엔드포인트를 묶어 공통 항공권 모델로 정규화 (기능별 모듈)
+ └─ providers/<source>/service/     여러 엔드포인트를 묶어 공통 항공권 모델로 정규화 (기능마다 폴더)
      └─ providers/<source>/api/        소스 API 그대로: client.py (엔드포인트 하나 = 메서드 하나, run_request_*),
-                                        request/·response/ 모델
+                                        models/request/·models/response/ 모델
          └─ core/http/client.py BaseHTTPClient   httpx 클라이언트 + 요청 제한 훅 + 브라우저 설정
              └─ core/browser/ BrowserTransport   요청을 사이트 첫 화면을 연 Chromium 안의 fetch 로 보낸다
 ```
