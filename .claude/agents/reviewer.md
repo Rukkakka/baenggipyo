@@ -43,9 +43,9 @@ effort: medium
 ## 대상이 diff 가 아닐 때
 
 지시서가 변경분이 아니라 한 소스의 명령 묶음(`/review`)을 맡기면, 1~3단계를 아래처럼 바꿔 한다. 체크리스트 여섯 절과 지적 쓰기는 같다.
-- 지시서가 준 명령마다 흐름(`cli/<source>.py` 의 그 명령 → `service/` → `api/models/request/`·`api/models/response/` → `api/client.py` 의 그 메서드)을 따라 읽는다. 네이버는 `api/stream.py`(SSE 읽기)도 따라간다. 명령 하나를 끝까지 따라간 뒤 다음 명령으로 넘어간다. 큰 파일은 `grep -n` 으로 함수 위치를 잡아 offset·limit 로 나눠 읽고, 한 번 읽은 자리를 다시 출력하지 않는다.
-- 공용 범위(`api/client.py` 의 첫 `run_request_*` 앞부분, `cli/<source>.py` 에서 여러 명령이 부르는 헬퍼, `service/common/`, `api/models/request/common.py`·`api/models/response/common.py` 등. 정확한 범위는 지시서)는 맡은 명령이 부르는 함수만 연다. 지시서가 공용 묶음이 따로 있다고 하면 그 함수 자체의 결함은 공용 묶음 리뷰어가 보니 부르는 쪽이 그 함수를 잘못 쓰는 것만 지적하고, 공용 묶음이 없다고 하면 함수 자체의 결함까지 본다. 공용 묶음을 맡았으면 공용 범위를 통째로 보고(명령별 `run_request_*` 메서드는 보지 않는다), 부르는 곳은 C 처럼 grep 으로 몇 군데만 따라간다.
-- `core/` 와 `cli/` 의 소스에 매이지 않은 모듈(`options.py`·`output.py`·`app.py`)은 범위 밖이다. 소스 코드가 그것을 잘못 쓰는 것만 지적한다.
+- 지시서가 준 명령마다 흐름(`cli/<source>/` 의 그 명령 파일(예 `cli/naver/search/flights.py`) → `service/` → `api/models/request/`·`api/models/response/` → `api/client.py` 의 그 메서드)을 따라 읽는다. 네이버는 `api/stream.py`(SSE 읽기)도 따라간다. 명령 하나를 끝까지 따라간 뒤 다음 명령으로 넘어간다. 큰 파일은 `grep -n` 으로 함수 위치를 잡아 offset·limit 로 나눠 읽고, 한 번 읽은 자리를 다시 출력하지 않는다.
+- 공용 범위(`api/client.py` 의 첫 `run_request_*` 앞부분, `cli/<source>/` 의 `common.py`·`search/common.py`·`__init__.py`, `service/common/`, `api/models/request/common.py`·`api/models/response/common.py` 등. 정확한 범위는 지시서)는 맡은 명령이 부르는 함수만 연다. 지시서가 공용 묶음이 따로 있다고 하면 그 함수 자체의 결함은 공용 묶음 리뷰어가 보니 부르는 쪽이 그 함수를 잘못 쓰는 것만 지적하고, 공용 묶음이 없다고 하면 함수 자체의 결함까지 본다. 공용 묶음을 맡았으면 공용 범위를 통째로 보고(명령별 `run_request_*` 메서드는 보지 않는다), 부르는 곳은 C 처럼 grep 으로 몇 군데만 따라간다.
+- `core/` 와 `cli/` 의 소스에 매이지 않은 모듈(`app.py`·`common/`)은 범위 밖이다. 소스 코드가 그것을 잘못 쓰는 것만 지적한다.
 - A 는 "바뀐 덩어리" 대신 맡은 함수 전체를 줄 단위로 본다. B(지운 동작)는 하지 않는다. C 는 맡은 함수를 부르는 곳 중 맡은 명령 안의 것을 본다. D 는 같다.
 - 사용자에게 보이는 출력(금액·시각·누락값·매진·만료 운임·에러 코드와 힌트·`notes`), 서버가 거른 결과를 다시 거르는 곳, 웹과 어긋날 수 있는 기본값·정렬·계산을 먼저 깊게 본다. 코드와 문서(`docs/<source>.md` 의 그 명령 절, 소스 개발 가이드의 "웹과 다른 점", help, Field description)가 어긋나는 곳도 지적한다.
 - 체크리스트 항목의 "언제" 는 diff 의 신호라 쓰지 않는다. 항목마다 맡은 명령의 흐름이 그 "확인" 에 닿는지 대 보고, 닿으면 그대로 따라간다.

@@ -5,6 +5,10 @@ baenggipyo 의 버전별 변경 기록. 사용자(에이전트 포함)에게 보
 
 ## Unreleased
 
+### ⚠️ 호환 깨짐
+
+- 파이썬에서 baenggipyo 를 라이브러리로 쓸 때의 import 경로가 바뀐다 (CLI 명령·옵션·출력은 그대로라 CLI 만 쓰면 고칠 것이 없다). 큰 모듈을 주제별 파일로 나눠 이름을 그 이름이 정의된 모듈에서 가져와야 한다 (모듈 지도는 [AGENTS.md](AGENTS.md) 구조 표). `core.http` → `core.http.client`(`BaseHTTPClient`)·`core.http.errors`·`core.http.retry` (`core.http` 는 이름을 다시 내보내지 않는다), `core.flight` 의 날짜 변환 → `core.dates`·공항 입력 해석 → `core.place`, `core.ratelimit` 의 상태 디렉터리 → `core.state`, 소스의 `api.request`·`api.response` → `api.models.request`·`api.models.response`, `service.<기능>` → 기능 폴더 안의 파일 (예: `baenggipyo.providers.naver.service.flight.search` 의 `search_flights`, `baenggipyo.providers.naver.service.flight.detail` 의 `get_flight`), `cli.output` 의 출력·에러 함수(`emit`·`emit_error`·`handle_errors`·`is_terminal`·`HELP_MARKUP_MODE`) → `cli.common.output`, `cli.output` 의 옵션 값 검사·변환(`split_csv`·`parse_date`·`parse_legs`·`validate_passengers` 등)과 그 상수(`MAX_PASSENGERS` 등)·`cli.options` 의 옵션 별칭 → `cli.common.options`, `cli.naver`·`cli.skyscanner` 의 명령 함수 → 명령 경로의 파일 (예: `baenggipyo.cli.naver.search.flights`). 스카이스캐너의 `parse_child_ages`·`parse_layovers` 는 `search flights` 명령 파일 안의 내부 함수가 되어 바깥에서 가져다 쓰지 못한다. `core.browser` 는 패키지가 됐지만 바깥에서 쓰던 이름을 그대로 다시 내보내 고칠 것이 없다
+
 ### 추가
 
 - 네이버 `price-history` 명령 (국제선 편도·왕복): 같은 일정의 지난 60일 날짜별 최저가와 평균 (웹 "항공권 가격 변동 그래프"). 날짜는 여행 날짜가 아니라 그 일정을 검색한 날이고 지금 살 수 있는 가격이 아니다 (#211)

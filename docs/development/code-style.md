@@ -182,4 +182,4 @@ async 변형은 `Async variant of ...` 한 줄로 쓴다. 비공개 헬퍼는 �
 - 테스트 함수 이름은 동작을 영어 문장으로: `test_closed_items_are_excluded`.
 - HTTP 는 `httpx.MockTransport` 로 가짜 응답. 이미 만든 client 에 끼울 때는
   `client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=...)`.
-- 서비스 조합은 `monkeypatch.setattr('baenggipyo.cli.naver.search_flights', fake)` 처럼 바꿔 끼운다.
+- 서비스 조합은 `monkeypatch.setattr('baenggipyo.cli.naver.search.flights.search_flights', fake)` 처럼 바꿔 끼운다.

@@ -14,7 +14,7 @@ effort: high
    - 그 소스의 `api/client.py` docstring, `api/models/response/` 모델, `docs/development/providers/<소스>.md` 를 읽어 이미 있는 기능·모듈과 겹치지 않는지, 어느 기능 폴더에 들어갈지 본다.
    - 출력에 원본 응답 통째·세션 토큰·쿠키·추적 ID 가 섞이지 않는지, 금액을 원 정수로 낼 곳(`*_krw`, 총액과 1인 요금 구분), 시각을 현지 시각으로 낼 곳, 매진·만료 운임을 거를 곳.
 2. **계획을 설명하고 허락받는다** (AGENTS.md 작업 절차). 고칠 파일을 순서대로 적는다:
-   `api/client.py`(ClassVar + sync/async 메서드, docstring 에 엔드포인트·필드 의미) → `api/models/request/<기능>.py` → `api/models/response/<기능>.py` → `service/<기능>/` → `cli/<소스>.py` → 문서.
+   `api/client.py`(ClassVar + sync/async 메서드, docstring 에 엔드포인트·필드 의미) → `api/models/request/<기능>.py` → `api/models/response/<기능>.py` → `service/<기능>/` → `cli/<소스>/` 의 명령 파일(그 폴더 `__init__.py` 의 등록 import 에도 더한다. 빠뜨리면 명령이 말없이 없다, [CLI 모듈 구성](../../../docs/development/architecture.md#cli-모듈-구성)) → 문서.
    함께 고칠 곳 (AGENTS.md "문서 갱신" 표):
    - `docs/<소스>.md` 의 그 명령 절
    - 명령을 더했으면 `docs/llm.md` 와 `scripts/monitor/api_check.py` 의 `GROUPS` (국제선·국내선이 다르게 동작하면 둘 다)

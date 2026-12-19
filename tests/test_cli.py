@@ -11,7 +11,7 @@ from baenggipyo.cli.app import (
     app,
     run,
 )
-from baenggipyo.cli.output import (
+from baenggipyo.cli.common.output import (
     emit,
     handle_errors,
 )
