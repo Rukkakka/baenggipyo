@@ -2,7 +2,7 @@
 
 baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력 형식이 곧 공개 API 다.
 여기 적힌 규칙을 바꾸는 변경은 `docs/common.md`와 해당 소스 CLI 문서의 출력 규칙·사용 지침도 함께 고친다.
-구현은 `cli/output.py`, `cli/app.py` 의 `run()`, `core/flight.py`.
+구현은 `cli/common/output.py`, `cli/app.py` 의 `run()`, `core/flight.py`.
 
 ## stdout / stderr
 
@@ -14,11 +14,11 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   `standalone_mode=False` 로 돌려 Click 예외를 직접 잡는다.
 - 로그(`--verbose`)는 `logging` 으로 stderr 에 나간다. 기본 레벨은 ERROR. 요청 한 줄 로그는 요청 제한 훅(`rate_limit_hooks`)이 쿼리를 떼고
   경로의 세션 ID 를 자리표시자로 바꾼 주소로 남긴다 (`baenggipyo.core.http.client`). httpx 자체 요청 로그는 주소를 그대로 찍어 끈다 (WARNING).
-- JSON 은 터미널이면 들여쓰기, 파이프면 한 줄. `--pretty/--compact` 로 강제한다. 터미널인지는 `cli/output.py` 의 `is_terminal` 로 보고,
+- JSON 은 터미널이면 들여쓰기, 파이프면 한 줄. `--pretty/--compact` 로 강제한다. 터미널인지는 `cli/common/output.py` 의 `is_terminal` 로 보고,
   `BAENGGIPYO_PLAIN=1` 이면 터미널도 파이프로 본다 (도움말·에러 JSON 도 같다). 명령을 PTY 로 돌리는 에이전트에서 도움말이 3배, JSON 이 1.6배였고
   `NO_COLOR`·`TERM=dumb` 로는 거의 줄지 않았다 (2026-10-21).
   `ensure_ascii=False` 로 한글을 그대로 쓴다.
-- `--help` 도 같은 기준이다. 터미널이면 Rich 상자로, 파이프면 Click 평문으로 쓴다 (`cli/output.py` 의 `HELP_MARKUP_MODE` 를 최상위 Typer 의
+- `--help` 도 같은 기준이다. 터미널이면 Rich 상자로, 파이프면 Click 평문으로 쓴다 (`cli/common/output.py` 의 `HELP_MARKUP_MODE` 를 최상위 Typer 의
   `rich_markup_mode` 로 넘긴다). 파이프의 Rich 상자는 80칸 안에 테두리·여백을 넣느라 같은 도움말이 두 배 넘게 길고 설명을 `…` 로 잘랐다 (2026-10-15).
 
 ## 에러
@@ -69,7 +69,7 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 ### 브라우저 에러
 
 모든 요청을 브라우저로 보내므로([브라우저 요청](architecture.md#브라우저-요청)) Chromium 을 띄우거나 사이트 첫 화면을 여는 단계에서 나는 에러가 있다. 구현은
-`core/browser/errors.py`(`launch_error`)·`core/browser/transport.py`(`_entry_error`)·`core/browser/session.py`(`BrowserState.finish_entry`)와 `cli/output.py`(`handle_errors`)다. message·hint 문구는 코드가 원문이다.
+`core/browser/errors.py`(`launch_error`)·`core/browser/transport.py`(`_entry_error`)·`core/browser/session.py`(`BrowserState.finish_entry`)와 `cli/common/output.py`(`handle_errors`)다. message·hint 문구는 코드가 원문이다.
 
 | code | 언제 | `details` 와 hint 의 요지 |
 | --- | --- | --- |

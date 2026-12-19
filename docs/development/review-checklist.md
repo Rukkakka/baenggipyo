@@ -158,7 +158,7 @@
    쓰인 것은 아닌지도 본다. 예: `providers/naver/service/flight/detail.py:148-149` (그때 `docs/naver.md` 는 국제선 `flight` 를 검색 15분 뒤 불러도 알린다고
    적었으나 실제로는 서버가 버전 없는 조회에 조용히 새로 검색해 만료 안내가 없었다. 문서와 코드를 함께 고쳤다, 2026-11-01).
    요청 경로(브라우저·첫 화면 단계 등)를 바꿔 걸리는 시간이나 `limits` 에 쌓이는 요청 수가 달라졌으면 help·`docs/<source>.md`·`docs/llm.md` 의 소요
-   시간·요청 수 문구도 grep 한다 (`cli/skyscanner.py:146` "보통 10~25초", 그때 "보통 5~15초" 가 남아 실측 18초와 어긋났다, 2026-11-24 리뷰).
+   시간·요청 수 문구도 grep 한다 (`cli/skyscanner/search/flights.py:167` "보통 10~25초", 그때 "보통 5~15초" 가 남아 실측 18초와 어긋났다, 2026-11-24 리뷰).
    언제: 기본값·거르기·옵션·출력 필드를 바꾼 diff (help·`Field(description=`·`docs/<source>.md` 중 일부만 바뀌었으면 특히), 요청 경로를 바꿔 소요 시간·요청
    수가 달라진 diff, 여러 명령을 한 문장에 묶어 설명한 diff, 두 소스가 함께 쓰는 `core/flight.py` 공통 모델의 `Field(description=` 을 한 소스의 동작 때문에
    바꾼 diff (그 문장이 다른 소스에도 맞는가. `Journey.stops` 설명이 소스 이름 없이 "내렸다 뜨는 경유도 센다" 고 해 스카이스캐너에도 읽혔다. 지금은
@@ -262,6 +262,8 @@
    언제: 파일을 패키지로 나누거나 함수를 다른 모듈로 옮긴 diff. 예외: provider 의 `service/` 기능 폴더와 `api/models/` 는 다시 내보내지 않는다
    ([provider-conventions.md](provider-conventions.md#service-모듈을-나누는-기준) 기준 1: `__init__.py` 에는 안내 docstring 만, 기준 6: 정의된
    모듈에서 바로 가져온다). 그런 diff 는 옛 import 경로가 깨진다는 것과 새 경로를 `CHANGELOG.md` 의 `⚠️ 호환 깨짐` 으로 알리는지만 본다 (2026-12-17 리뷰).
+   알린 새 경로는 옛 파일의 공개 이름마다 실제로 그 모듈에서 불러 본다. 한 파일의 이름이 여러 파일로 흩어지거나 밑줄이 붙어 바깥 이름이 아니게 된 것을
+   "A → B" 한 줄로 적으면 안내대로 고쳐도 ImportError 가 난다 (`cli.output` 의 옵션 검사 함수는 `cli.common.options` 로 갔는데 `cli.common.output` 으로 적었다, 2026-12-18 리뷰).
 
 ## `convention` 규약 위반
 
@@ -285,6 +287,10 @@
    따르는가. 확인: diff 의 `+from baenggipyo.providers.<source>.service.` 줄에서 가져오는 파일과 가져다 쓰는 파일의 폴더·이름을 본다. 언제: `service/` 에 새 import 를 더한 diff.
 7. **감시 단계가 비면 고장으로 잡히는 노선인가.** 새 `Step` 은 결과 0건을 고장으로 본다. 그래서 인기 노선·넉넉한 날짜로 불러야 거짓 고장이 안 난다.
    국제선·국내선이 다르게 동작하면 둘 다 넣었는가 ([매일 API 감시](README.md#매일-api-감시)). 언제: `GROUPS` 에 `Step` 을 더하거나 인자를 바꾼 diff.
+8. **새 명령 파일을 등록했는가.** 명령은 그 폴더 `__init__.py` 의 `# isort: off` 구간 import 로 등록되고, 그 순서가 `--help` 나열 순서다
+   ([CLI 모듈 구성](architecture.md#cli-모듈-구성)). 빠뜨리면 에러 없이 명령만 없고, `test_every_source_command_is_in_api_monitor` 는 등록된 명령만 보므로
+   못 잡는다. 이 규칙을 옮겨 적은 절차 문서(`/new-endpoint`)도 등록을 말하는가. 확인: `.venv/bin/baenggipyo <소스> [search] --help` 의 명령 목록과 순서.
+   언제: `cli/<소스>/` 에 명령 파일을 더하거나 옮긴 diff (`/new-endpoint` 절차에 이 단계가 빠졌다, 2026-12-18 리뷰).
 
 ## 지적하지 말 것
 

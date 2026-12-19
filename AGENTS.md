@@ -17,7 +17,7 @@ README 로고 `docs/logo.svg` 는 `scripts/logo/build_logo.py` 로 만든다. �
 
 | 경로 | 내용 |
 | --- | --- |
-| `cli/` | Typer 명령 (`limits`, `guide`, `install-browser`, `naver`/`skyscanner` 하위 명령), JSON·에러 출력 (`output.py`), 공용 옵션 별칭과 옵션 값 영어 별칭 (`options.py`) |
+| `cli/` | `app.py` — 최상위 명령(`limits`·`guide`·`install-browser`)과 실행 입구. `common/` — JSON·에러 출력(`output.py`), 공용 옵션 별칭과 옵션 값 검사·영어 별칭(`options.py`). `naver/`·`skyscanner/` — 명령 하나 = 파일 하나 (`naver/search/flights.py` 는 `naver search flights`), 하위 그룹은 폴더, 여러 명령이 쓰는 것은 `common.py` ([CLI 모듈 구성](docs/development/architecture.md#cli-모듈-구성)) |
 | `core/http/` | `client.py` — `BaseHTTPClient`(httpx 클라이언트 수명주기, 소스별 브라우저 설정(`browser_*` 클래스 변수)과 transport 만들기(`browser_transport()`)), `create_base_url`, 요청 로그. `errors.py` — `raise_for_status`, 에러 본문의 민감 정보 가리기, `ResponseStatusError`. `retry.py` — 재시도 술어(`RETRYABLE_TRANSPORT_ERRORS`, `should_retry_idempotent`), `Retry-After` 읽기·기다리기. `__init__.py` 는 순환 import 를 막으려고 아무것도 다시 내보내지 않으니 하위 모듈에서 가져온다 |
 | `core/browser/` | `BrowserTransport` — httpx 요청을 사이트 첫 화면을 연 Chromium(scrapling) 안의 fetch 로 보낸다. `transport.py`(`BrowserTransport`·`AsyncBrowserTransport`, 첫 화면 열기), `session.py`(`BrowserOptions`, 한 명령의 브라우저 상태 `BrowserState`: 첫 화면 요청 세기·실패 기억), `cookies.py`(쿠키 남기기·준비 쿠키), `profile.py`(스카이스캐너 브라우저 기록 폴더 이어 쓰기, `acquire_profile`), `fetch.py`(브라우저 안 fetch 스크립트 `FETCH_SCRIPT`·응답 만들기), `proxy.py`(`proxy_settings`), `errors.py`(브라우저 전송 오류 `CorsBlockedError`·`CertificateError`·`BrowserUnavailableError`, 첫 화면 에러 `EntryOpenError` 계열), `install.py`(`install-browser`, `install_chromium`). `__init__.py` 는 개요와 바깥에서 쓰는 이름 다시 내보내기 |
 | `core/ratelimit.py` | 프로세스 간 공유 요청 제한 (`RateLimiter`, `RateLimitPolicy`, `RateLimitedError`) |
