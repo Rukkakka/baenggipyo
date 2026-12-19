@@ -1,16 +1,16 @@
-"""`baenggipyo skyscanner` 하위 명령. 사용법은 docs/skyscanner.md, 구현 메모는 docs/development/providers/skyscanner.md."""
+"""`skyscanner search flights` 명령과 그 옵션 별칭."""
 
 import re
 
 import typer
 
-from baenggipyo.cli.options import (
+from baenggipyo.cli.common.options import (
     CABIN_ALIASES,
-    DEFAULT_OFFER_URLS,
+    MAX_DURATION_MAX_HOURS,
+    MAX_DURATION_MIN_HOURS,
+    MAX_PASSENGERS,
     SORT_ALIASES,
     AirlineOption,
-    AirportLimitOption,
-    AirportQueryArgument,
     BriefOption,
     CabinOption,
     ChildrenOption,
@@ -18,63 +18,40 @@ from baenggipyo.cli.options import (
     DepartTimeOption,
     DestinationArgument,
     DirectOption,
-    FlightIdArgument,
     InfantsOption,
     LegOption,
-    MonthOption,
-    OfferUrlsOption,
     OriginArgument,
     PrettyOption,
     ReturnOption,
     ReturnTimeOption,
-)
-from baenggipyo.cli.output import (
-    MAX_DURATION_MAX_HOURS,
-    MAX_DURATION_MIN_HOURS,
-    MAX_PASSENGERS,
-    emit,
-    handle_errors,
     one_of,
     parse_airlines,
     parse_leg_hours,
     parse_legs,
     parse_max_duration_minutes,
-    parse_month,
     parse_stop_counts,
     split_csv,
     validate_passengers,
 )
+from baenggipyo.cli.common.output import (
+    emit,
+    handle_errors,
+)
+from baenggipyo.cli.skyscanner.common import SOURCE
+from baenggipyo.cli.skyscanner.search.common import search_app
 from baenggipyo.core.flight import CABIN_CLASSES
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
 from baenggipyo.providers.skyscanner.api.models.request.common import MAX_ADULTS
 from baenggipyo.providers.skyscanner.service.airport import (
     resolve_legs,
-    resolve_places,
-    search_airports,
 )
-from baenggipyo.providers.skyscanner.service.calendar.calendar import get_calendar
-from baenggipyo.providers.skyscanner.service.deals.constants import (
-    DEALS_DEFAULT_LIMIT,
-    DEALS_MAX_LIMIT,
-)
-from baenggipyo.providers.skyscanner.service.deals.deals import get_deals
-from baenggipyo.providers.skyscanner.service.explore.constants import (
-    EXPLORE_CONTINENTS,
-    EXPLORE_DEFAULT_LIMIT,
-    EXPLORE_MAX_LIMIT,
-    EXPLORE_THEMES,
-)
-from baenggipyo.providers.skyscanner.service.explore.explore import explore
 from baenggipyo.providers.skyscanner.service.flight.constants import (
     ALLIANCE_NAME_KEYS,
     ALLIANCES,
     DEFAULT_LIMIT,
-    DEFAULT_OFFER_LIMIT,
     FLIGHT_SORTS,
     MAX_LIMIT,
-    MAX_OFFER_LIMIT,
 )
-from baenggipyo.providers.skyscanner.service.flight.detail import get_flight
 from baenggipyo.providers.skyscanner.service.flight.models.common import (
     SkyscannerFlightConditions,
 )
@@ -83,7 +60,6 @@ from baenggipyo.providers.skyscanner.service.flight.search import search_flights
 from typing import Annotated
 
 
-SOURCE: str = 'skyscanner'
 # 한국어 이름 → 이름 열쇠 표(`ALLIANCE_NAME_KEYS`)를 뒤집고 입력 전용 별칭 `star` 만 더한다
 ALLIANCE_ALIASES: dict[str, str] = {key: str(name) for name, key in ALLIANCE_NAME_KEYS.items()} | {'star': '스타얼라이언스'}
 # 두 소스 공용 AdultsOption 은 1~9 로 보이는데 스카이스캐너는 8명까지다. max 를 주면 네이버를 안내하는 BadParameter 가 사라져 주지 않는다
@@ -124,29 +100,8 @@ NearbyDestinationOption = Annotated[
     typer.Option('--nearby-destination', help='도착지 주변 공항도 함께 찾는다 (예: 나리타면 하네다도). 편도·왕복만')
 ]
 
-app = typer.Typer(
-    help='스카이스캐너 (skyscanner.co.kr) 항공권 조회 (국내선 포함). 금액은 원, 시각은 각 공항 현지 시각.',
-    no_args_is_help=True,
-)
-search_app = typer.Typer(help='공항·도시 코드 또는 항공권을 찾는다', no_args_is_help=True)
-app.add_typer(search_app, name='search')
 
-
-@search_app.command('airports')
-def search_airports_command(
-    query: AirportQueryArgument,
-    limit: AirportLimitOption = 10,
-    pretty: PrettyOption = None,
-) -> None:
-    """공항·도시 IATA 코드 찾기 (요청 1회).
-
-    예: baenggipyo skyscanner search airports 도쿄
-    """
-    with handle_errors(SOURCE), SkyscannerClient() as client:
-        emit(search_airports(client, query, limit=limit), pretty)
-
-
-def parse_child_ages(values: list[str] | None) -> list[int] | None:
+def _parse_child_ages(values: list[str] | None) -> list[int] | None:
     """`--child-age 15,8` / `--child-age 15 --child-age 8` 을 나이 목록으로. 주지 않았으면 None."""
     if values is None:
         return None
@@ -164,7 +119,7 @@ def parse_child_ages(values: list[str] | None) -> list[int] | None:
     return ages
 
 
-def parse_layovers(values: list[str] | None) -> list[str]:
+def _parse_layovers(values: list[str] | None) -> list[str]:
     """`--exclude-layover KIX,NGO` / `--exclude-layover KIX --exclude-layover NGO` 을 IATA 공항 코드 목록으로. 중복은 한 번만, 준 순서대로."""
     codes: list[str] = []
     for value in values or []:
@@ -220,7 +175,7 @@ def search_flights_command(
     """
     raw_legs = parse_legs(origin, destination, depart, return_, leg)
     depart_hours, return_hours = parse_leg_hours(raw_legs, depart_time, return_time)
-    child_ages = parse_child_ages(child_age)
+    child_ages = _parse_child_ages(child_age)
     if child_ages is not None:
         if children or infants:
             raise typer.BadParameter('--child-age 는 --children·--infants 와 함께 쓸 수 없습니다', param_hint='--child-age')
@@ -263,178 +218,10 @@ def search_flights_command(
             stop_counts=stop_counts,
             max_duration_minutes=max_duration_minutes,
             alliances=split_csv(alliance, ALLIANCES, '--alliance', ALLIANCE_ALIASES),
-            excluded_layovers=parse_layovers(exclude_layover),
+            excluded_layovers=_parse_layovers(exclude_layover),
             depart_hours=depart_hours,
             return_hours=return_hours,
         )
         legs = resolve_legs(client, raw_legs)
         result = search_flights(client, legs, conditions=conditions, sort=sort_by, limit=limit)
         emit(result, pretty, notes=result.notes, brief=brief)
-
-
-@app.command('flight')
-def flight_command(
-    flight_id: FlightIdArgument,
-    limit: Annotated[
-        int,
-        typer.Option('--limit', min=1, max=MAX_OFFER_LIMIT, help='판매처 운임 수 (웹 상세 화면 순서: 스카이스캐너가 준 순서(보통 싼 순)이고 연결 운임은 뒤. 판매처 여러 곳의 조합은 줄이 여럿이어도 운임 하나로 센다)')
-    ] = DEFAULT_OFFER_LIMIT,
-    offer_urls: OfferUrlsOption = DEFAULT_OFFER_URLS,
-    pretty: PrettyOption = None,
-) -> None:
-    """항공권 하나의 판매처별 가격과 예약 링크. 같은 조건으로 다시 검색해 찾고(검색 1회 + 폴링), 판매처 가격은 웹 상세 화면처럼 따로 받는다(상세 1회 + 폴링).
-
-    구간마다 기종(aircraft)과 기내 정보(amenities: 좌석 배열·간격·기내식·와이파이·엔터테인먼트·전원)가 붙는다. 스카이스캐너가 주지 않은 값은 null 이다.
-
-    예: baenggipyo skyscanner flight <search flights 결과의 id>
-    """
-    with handle_errors(SOURCE), SkyscannerClient() as client:
-        detail, notes = get_flight(client, flight_id, offer_limit=limit, url_limit=offer_urls)
-        emit(detail, pretty, notes=notes)
-
-
-@app.command('calendar')
-def calendar_command(
-    origin: Annotated[
-        str,
-        typer.Argument(help='출발 IATA 공항·도시 코드 또는 이름')
-    ],
-    destination: Annotated[
-        str,
-        typer.Argument(help='도착 IATA 공항·도시 코드 또는 이름')
-    ],
-    month: MonthOption = None,
-    pretty: PrettyOption = None,
-) -> None:
-    """한 달의 편도 날짜별 최저가 (요청 3회: 공항 해석 2회 + 달력 1회). 실시간이 아닌 추정가이고 편도만 된다.
-
-    가격(min_price_per_adult_krw)은 성인 1명 기준이다. 날마다 가격 등급(price_level: 낮음·보통·높음)이 붙는다.
-
-    예: baenggipyo skyscanner calendar ICN NRT --month 2026-11
-    """
-    month_value = parse_month(month, '--month')
-    with handle_errors(SOURCE), SkyscannerClient() as client:
-        origin_place, destination_place = resolve_places(client, origin, destination)
-        result = get_calendar(client, origin_place, destination_place, month=month_value)
-        emit(result, pretty, notes=result.notes)
-
-
-THEME_ALIASES: dict[str, str] = {
-    'beach': '해변',
-    'outdoor': '야외',
-    'outdoors': '야외',
-    'food': '음식',
-    'culture': '문화',
-    'underrated': '저평가',
-    'nightlife': '나이트라이프',
-    '야외에서 즐기는 모험': '야외',
-    '맛있는 음식': '음식',
-    '예술과 문화': '문화',
-    '저평가된 여행지': '저평가',
-    '나이트라이프 및 엔터테인먼트': '나이트라이프',
-}
-CONTINENT_ALIASES: dict[str, str] = {
-    'asia': '아시아',
-    'europe': '유럽',
-    'north_america': '북아메리카',
-    'south_america': '남아메리카',
-    'oceania': '오세아니아',
-    'africa': '아프리카',
-    '북미': '북아메리카',
-    '남미': '남아메리카',
-}
-ThemeOption = Annotated[
-    list[str] | None,
-    typer.Option('--theme', help='테마: 해변(beach), 야외(outdoor), 음식(food), 문화(culture), 저평가(underrated), 나이트라이프(nightlife). 반복하거나 쉼표로 구분. 여러 개면 모두에 드는 도시만 (스카이스캐너 웹의 테마 칩)')
-]
-ContinentOption = Annotated[
-    list[str] | None,
-    typer.Option('--continent', help='대륙: 아시아(asia), 유럽(europe), 북아메리카(north_america), 남아메리카(south_america), 오세아니아(oceania), 아프리카(africa). 반복하거나 쉼표로 구분. 여러 개면 그 가운데 하나에 드는 도시')
-]
-ExploreMaxPriceOption = Annotated[
-    int | None,
-    typer.Option('--max-price', min=0, help='성인 1인 지표 가격 상한 (원). --round-trip 이면 왕복 합계, --direct 면 직항 지표 가격에 건다. 지표 가격이 없는 도시는 남는다')
-]
-
-
-@app.command('explore')
-def explore_command(
-    origin: Annotated[
-        str,
-        typer.Argument(help='출발 IATA 공항·도시 코드 또는 이름 (예: SEL, ICN)')
-    ],
-    month: Annotated[
-        str | None,
-        typer.Option('--month', help='출발 달 YYYY-MM (주지 않으면 언제든)')
-    ] = None,
-    round_trip: Annotated[
-        bool,
-        typer.Option('--round-trip', help='같은 달 안의 왕복 최저가 (여행 일수는 정할 수 없다)')
-    ] = False,
-    direct: DirectOption = False,
-    theme: ThemeOption = None,
-    continent: ContinentOption = None,
-    max_price: ExploreMaxPriceOption = None,
-    limit: Annotated[
-        int,
-        typer.Option('--limit', min=1, max=EXPLORE_MAX_LIMIT, help='도시 수')
-    ] = EXPLORE_DEFAULT_LIMIT,
-    pretty: PrettyOption = None,
-) -> None:
-    """어디든지: 도시별 최저가를 싼 순으로 (가격을 모르는 도시는 맨 뒤), 국내 포함 (요청 2회: 공항 해석 + 조회). 지표 가격(추정가)이고 날짜는 주지 않는다.
-
-    가격(min_price_per_adult_krw)은 성인 1명 기준이고, --round-trip 이면 왕복 합계다.
-
-    도시마다 대륙(continent)과 테마(themes)가 붙고, --theme·--continent·--max-price 로 받은 결과를 거른다 (웹 어디든지 화면의 필터와 같은 기준).
-
-    예: baenggipyo skyscanner explore SEL --month 2026-11 --round-trip
-    """
-    month_value = parse_month(month, '--month') if month is not None else None
-    themes = split_csv(theme, EXPLORE_THEMES, '--theme', THEME_ALIASES)
-    continents = split_csv(continent, EXPLORE_CONTINENTS, '--continent', CONTINENT_ALIASES)
-    with handle_errors(SOURCE), SkyscannerClient() as client:
-        [origin_place] = resolve_places(client, origin)
-        result = explore(
-            client,
-            origin_place,
-            month=month_value,
-            round_trip=round_trip,
-            direct=direct,
-            themes=themes,
-            continents=continents,
-            max_price_krw=max_price,
-            limit=limit,
-        )
-        emit(result, pretty, notes=result.notes)
-
-
-@app.command('deals')
-def deals_command(
-    origin: Annotated[
-        str,
-        typer.Argument(help='출발 IATA 공항·도시 코드 또는 이름 (예: SEL, ICN)')
-    ],
-    month: MonthOption = None,
-    one_way: Annotated[
-        bool,
-        typer.Option('--one-way', help='편도 가격으로 본다 (기본은 스카이스캐너 웹처럼 같은 달 안의 왕복)')
-    ] = False,
-    direct: DirectOption = False,
-    limit: Annotated[
-        int,
-        typer.Option('--limit', min=1, max=DEALS_MAX_LIMIT, help='스카이스캐너에 청하는 도시 수 (웹은 6. 받는 수는 이보다 적을 수 있다)')
-    ] = DEALS_DEFAULT_LIMIT,
-    pretty: PrettyOption = None,
-) -> None:
-    """평소보다 싼 도시: 스카이스캐너가 고른 도시의 그 달 지표 가격과 평소 가격을 싼 순으로 (요청 2회: 공항 해석 + 조회). 지표 가격(추정가)이고 날짜는 주지 않는다.
-
-    지표 가격(indicative_price_per_adult_krw)은 성인 1명 기준이고 왕복이면 왕복 합계다. 그 달 최저가가 아니다. 평소 가격(usual_price_per_adult_krw)보다 쌀 때만 그 차이(cheaper_than_usual_per_adult_krw)가 붙는다.
-    스카이스캐너가 고른 도시만 오므로 가장 싼 도시가 빠져 있을 수 있다. 모든 도시의 최저가는 explore 로 본다 (같은 달 --month 를 주고, 왕복은 --round-trip, 직항만이면 --direct 도 함께 준다).
-
-    예: baenggipyo skyscanner deals SEL --month 2027-01
-    """
-    month_value = parse_month(month, '--month')
-    with handle_errors(SOURCE), SkyscannerClient() as client:
-        [origin_place] = resolve_places(client, origin)
-        result = get_deals(client, origin_place, month=month_value, round_trip=not one_way, direct=direct, limit=limit)
-        emit(result, pretty, notes=result.notes)

@@ -17,7 +17,7 @@ NaverLocationType = Literal['airport', 'city']
 
 LOCATION_CODE_PATTERN: str = r'^[A-Z]{3}$'
 DATE_DIGITS_PATTERN: str = r'^\d{8}$'
-# 네이버 요청 모델의 승객 유형별 상한. CLI 의 합계 상한(cli/output.py)·다른 소스와 값만 같고 뜻이 달라 일부러 따로 둔다
+# 네이버 요청 모델의 승객 유형별 상한. CLI 의 합계 상한(cli/common/options.py)·다른 소스와 값만 같고 뜻이 달라 일부러 따로 둔다
 MAX_PASSENGERS: int = 9
 
 BOOKING_PARTNERS_QUERY: str = """
