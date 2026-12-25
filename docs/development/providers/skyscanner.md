@@ -78,6 +78,8 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 `GET /g/autosuggest-search/api/v1/search-flight/KR/ko-KR/{검색어}?isDestination=…&enable_general_search_v2=true&autosuggestExp=`(빈 값), `Accept: application/json`,
 웹 자동완성 헤더 넷(`PageType`·`Platform`·`Skyscanner-Client-Name`·`Skyscanner-UTID`, [헤더와 시장·통화](#헤더와-시장통화)). 결과 배열의 항목마다 `PlaceId`, `PlaceName`, `IataCode`(도시만), `CityId`, `CityName`, `CountryId`·`CountryName`, `GeoId`,
 `Tags`(`NEARBY_CITY` 등). '도쿄' → `TYOA`(도쿄), `NRT`, `HND` …
+요청에 개수 칸이 없고 서버가 한 번에 10개까지만 준다 (나라 후보 포함). 맞는 곳이 적어도 비슷한 이름으로 10개를 채우는 일이 많다 (2026-12-19 실측: '울란바토르' → 칭기스칸·울산·우루과이 등 10개,
+'제주' 10개, 'ICN' 5개, 'xqz' 0개). `search airports` 는 받은 수가 10개(`AUTOSUGGEST_MAX_RESULTS`)면 `total` 을 `null`·`has_more` 를 `true` 로 낸다.
 
 ### 항공권 검색 (`web-unified-search`)
 
@@ -157,7 +159,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 
 - `POST /g/search-intent/v1/pricecalendar` 본문 `{"headers": {…}, "originRelevantFlightSkyId": "ICN", "destinationRelevantFlightSkyId": "NRT"}`.
   응답 `flights.days[]` 에 오늘부터 366일의 `day`, `price`(원), `group`(`low`·`medium`·`high`). `priceForReturnFlight` 는 편도 조회에서 `null`.
-  `group` 은 `days[].price_level`(`낮음`·`보통`·`높음`)로 낸다 (`PRICE_LEVEL_BY_GROUP`. 비었거나 모르는 값이면 `null`). 웹 날짜 선택 창(DatePicker 조각의 `CalendarDynamicLegend`)의 범례 글자는 같은 응답의 `flights.groups[].label` 이고 실측은 `₩`·`₩₩`·`₩₩₩` 였다 (2026-12-12 `[{"id": "low", "label": "₩"}, {"id": "medium", "label": "₩₩"}, {"id": "high", "label": "₩₩₩"}]`. `PriceLow`·`PriceMid`·`PriceHigh` 는 번역 키가 아니라 CSS 클래스 이름이다). baenggipyo 는 `groups` 를 읽지 않고 등급을 한국어 낱말로 낸다.
+  `group` 은 출력 `items[].price_level`(`낮음`·`보통`·`높음`)로 낸다 (`PRICE_LEVEL_BY_GROUP`. 비었거나 모르는 값이면 `null`). 웹 날짜 선택 창(DatePicker 조각의 `CalendarDynamicLegend`)의 범례 글자는 같은 응답의 `flights.groups[].label` 이고 실측은 `₩`·`₩₩`·`₩₩₩` 였다 (2026-12-12 `[{"id": "low", "label": "₩"}, {"id": "medium", "label": "₩₩"}, {"id": "high", "label": "₩₩₩"}]`. `PriceLow`·`PriceMid`·`PriceHigh` 는 번역 키가 아니라 CSS 클래스 이름이다). baenggipyo 는 `groups` 를 읽지 않고 등급을 한국어 낱말로 낸다.
   인천→나리타 2027-01 은 31일 중 `높음` 18, `보통` 13이었고 `낮음` 은 없었다. 무엇을 기준으로 매기는지는 모른다.
   왕복 달력을 받는 방법은 구현할 때 확인한다.
 - `POST /g/search-intent/v1/pricecalendar/month` 본문 `{"headers": {…}, "originId": <엔티티 ID>, "destinationId": <엔티티 ID>, "isDirect": false,
@@ -290,6 +292,7 @@ ID 가 세 종류다. 명령 사이에서 섞이지 않게 한다.
 - **링크에 담기지 않는 필터** (2026-12-12): `--stops 1,2`·`--max-duration`·`--airline`·`--alliance`·`--exclude-layover`·출발 시각대는 웹 결과 주소에 담을 수 없어 `search.url` 을 열면 그 조건이 빠진 전체 결과가 보인다. 웹도 같은 필터를 같은 식으로 브라우저에서 걸고(모듈 2546), 사용자가 옵션으로 고른 조건으로 좁히는 것이라 거른 결과는 웹에서 그 필터를 켜면 볼 수 있는 항공권이다.
   정렬과 `--direct`(`preferdirects=true`)만 링크에 담는다.
 - **웹에만 있는 필터** (2026-12-12): 웹 필터 가운데 경유 대기 시간, 공항 고르기, 출발·도착 공항이 같은 항공권만 보기, 여러 항공사 조합 끄기는 넣지 않았다 (웹에만 있는 기능). `--stops`·`--max-duration` 의 값 검사는 네이버와 같은 문구·상한이다.
+- **어디든지 도시 수** (2026-12-19): 웹 어디든지 화면은 `options.maxDestinations` 를 110 으로 청하지만 baenggipyo 는 서버가 한 번에 주는 최대인 200 을 청한다. 같은 요청에서 개수만 키운 "한 번에 더 받기" 라, 받은 도시는 웹에서도 같은 출발지·조건으로 볼 수 있는 도시이고 순서(싼 순)도 같다. 웹보다 많이 받아 웹 화면에 없는 도시가 뒤쪽에 더 나온다. 테마·대륙·가격 상한도 이 받은 도시 전체에서 거른다.
 - **어디든지 테마·대륙 필터** (2026-12-12): 웹은 테마 칩을 도시가 둘 이상이고 테마가 둘 이상일 때만, 대륙 필터를 도시가 100곳 이상이고 대륙이 둘 이상일 때만 보여 주지만 baenggipyo 는 늘 받는다. 같은 식으로 거르므로(`mi`) 결과는 웹에서 볼 수 있는 도시다. 옵션 값은 짧은 낱말(`음식`)이고 출력 `themes` 는 웹 이름(`맛있는 음식`)이다. `deals` 의 `vibes`(영어 태그)와는 다른 값이다.
 - **출발 시각 칸·판매처 수·가격 등급 낱말** (2026-12-12): 출발 시각 조건은 웹이 30분 간격 슬라이더(양 끝 포함)이고 baenggipyo 는 시 단위 칸 `[시작, 끝)`(0·6·9·12·15·18·21·24)이라 웹으로 만들 수 없는 범위가 있다 (06-09 는 06:00~08:59. 사용자가 고른 조건으로 좁히는 것). `seller_count` 는 가격 있는 운임만 세고 웹 카드의 "N개 항목" 은 가격 없는 운임도 센다 (`pricing_options.length`. ICN→NRT 187건 중 52건이 1 적다. 살 수 없는 운임을 빼는 규칙). 가격 등급은 웹 범례가 `₩`·`₩₩`·`₩₩₩` 이고 baenggipyo 는 `낮음`·`보통`·`높음` 으로 낸다 (등급 자체는 응답 값 그대로).
 - **경유 횟수별 최저가 `min_prices_by_stops`** (2026-12-12 번들): 웹 경유 필터 옆 가격은 1인 가격 `ceil(rawPrice ÷ 승객 수)`(성인 + 아이 전원, 유아 포함. FlightsDayView 모듈 19418 `K`, Bootstrap 모듈 10562·96284)이고
@@ -322,6 +325,7 @@ KRW 를 요청하면 원으로 온다 (`price.raw` 는 `175500.0` 처럼 실수,
 
 - 검색은 폴링이 끝난 결과를 한 번에 준다 (`filterStats.total` = 결과 수). 페이지가 없으므로 정렬 뒤 앞에서 `--limit` 개를 자른다
   ([개수 상한](../output-contract.md#개수-상한)).
+- **페이지 칸** ([출력 규약](../output-contract.md#결과-틀)): 결과 모델은 `PageFields` 를 잇는다. `search flights`·`explore` 는 서버가 결과를 한 번에 주므로 검색이 끝났으면 `total` 이 조건을 건 뒤 낼 수 있는 수이고(`search.total_count` 는 조건을 걸기 전 서버가 준 수라 다르다), `explore` 는 `options.maxDestinations` 에 최대(`EXPLORE_MAX_DESTINATIONS`, 200)를 청해 결과(광고 포함)를 그만큼 받았으면 `total` 이 `null`·`has_more` 가 `true`(`[일부]` 안내)다 (2026-12-19 실측: `maxDestinations` 를 주지 않으면 도시 100곳 + 광고 2 로 인천·부산·제주가 모두 같았고 달·왕복을 바꿔도 같은 명단이었다. 200·500 을 주면 인천은 둘 다 결과 200개(도시 198곳)로 같은 목록이고 남미 도시 4곳이 들어온다. 부산은 500 에 190개(도시 188곳)로 그보다 적게 와 전부이고, 군산은 5곳. offset·page 같은 다음 목록 값은 없다), 시간 상한·요청 제한에 덜 끝났으면 `total` 이 `null`·`has_more` 가 `true`(`[일부]` 안내)다. `calendar` 는 서버가 날짜를 모두 주므로 `total` 이 날 수·`has_more` 가 `false` 다. `deals` 는 서버가 청한 수보다 적게 줘도 더 청하면 더 줘서(2026-12-19 서울 2027-01 왕복: `--limit 6` 에 4곳, `--limit 12` 에 10곳) 받은 수와 상관없이 `total`·`has_more` 를 늘 `null` 로 낸다. `explore --theme` 을 줬는데 응답에 테마 정보가 없어 받은 도시(0곳이 아닐 때)를 모두 뺐으면 판정 못 함이라 `total`·`has_more` 를 `null` 로 내고 `[제외]` 안내를 붙인다 (`[일부]` 해당이면 `has_more` 는 `true`). 도시가 0곳이면 전처럼 `total` 0·`has_more` `false` 다 (실제 응답에는 테마 정보가 왔고 응답 값을 바꿔 넣어 확인했다, 2026-12-19). 테마 표는 있어도 받은 도시가 모두 테마나 대륙을 알 수 없어(`explore.py` 의 `all_unknown`: 위치 ID 없음·`--continent` 를 줬는데 대륙 정보 없음) 모두 뺐을 때도 같고, 안내는 `[제외] 받은 도시 N곳 모두 … 정보가 없어 … 조건을 판정하지 못해 모두 뺐습니다` 하나이며 "조건은 … 걸렀습니다 (0곳 남음)" 안내는 붙지 않는다. 일부 도시만이면 그 도시를 `[제외]` 로 알리고 `total` 에 세지 않는다. 테마 표에 없는 도시(위치 ID 는 있음)는 테마 없음으로 판정한 것이라 모두 그래도 `total` 0 이다. `search flights` 도 서버가 받지 않는 조건을 걸었는데 가격 있는 항공권 모두가 판정할 값이 없어 모두 뺐으면(`search.py` 의 `unjudged`) `total`·`has_more` 가 `null`(덜 끝났으면 `has_more` 는 `true`)이고 `[제외] … 받은 항공권 N개를 모두 뺐습니다. 조건에 맞는 항공권이 없다는 뜻이 아닙니다` 안내를 붙이며 "(0개 남음)" 안내는 없다. 일부만 판정 못 했으면 `total` 에 세지 않고 `[제외]` 로 알린다 (2026-12-25 응답 값을 바꿔 넣어 확인했다).
 - 성인은 8명까지다 (`MAX_ADULTS`). 웹 승객 선택의 `maxQuantity` 가 8 이고 9명이면 서버가 0건을 준다 (2026-11-27). 9명을 조용히 0건으로 두지 않고 `--adults` 입력 오류(`INVALID_ARGUMENT`, `message` 에 네이버 안내)로 막는다. 승객 합계 9명 검사(`validate_passengers`)가 먼저라 합계가 9명을 넘으면 합계 상한 문구가 나온다.
 - 직항·경유 횟수·소요시간·항공사·동맹·경유 공항·출발 시각대 조건을 받는 요청 필드를 번들에서 찾지 못했다 (웹도 받은 결과를 브라우저에서 거른다). 그래서 받은 결과에서 직접 거른다
   ([서버 필터 없는 대체 조회](../provider-conventions.md#서버-필터-없는-대체-조회)): 직항은 모든 여정의 `stopCount == 0`, 항공사는 모든 구간의 판매

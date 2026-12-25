@@ -25,7 +25,7 @@ effort: medium
 5. 바꾸는 규칙·후보를 전제로 한 다른 곳(바뀐 후보로 예시·hint 를 만드는 함수, 같은 뜻의 짝 안내, 도움말·문서)이 지시서에 다 있는가. 코드에서 grep 으로 찾아 본다.
 6. 같은 일을 여러 묶음·소스가 따로 하게 하지 않는가, 새 공통 층이 대신하는 옛 개별 처리를 지우게 했는가.
 7. 지시서가 건드리는 체크리스트 항목마다 그 경우를 지시서가 어떻게 정했는가 (정하지 않았으면 지적).
-8. 지시서에 적힌 이름·인자·문구가 묶음끼리 어긋나지 않는가, 에러 code·`notes`·`hint` 문구와 조사가 규칙(`docs/development/output-contract.md`, `docs/development/code-style.md` 의 조사)에 맞는가.
+8. 지시서에 적힌 이름·인자·문구가 묶음끼리 어긋나지 않는가, 에러 code·`notes`(종류 태그, 목록 결과의 `total`·`has_more` 와의 짝)·`hint` 문구와 조사가 규칙(`docs/development/output-contract.md`, `docs/development/code-style.md` 의 조사)에 맞는가.
 
 ## 보고
 
