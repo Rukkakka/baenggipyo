@@ -1,7 +1,6 @@
 """스카이스캐너 평소보다 싼 도시 결과 모델 (`deals`)."""
 
 from pydantic import (
-    BaseModel,
     ConfigDict,
     Field,
 )
@@ -9,6 +8,9 @@ from pydantic import (
 from baenggipyo.core.flight import (
     FlightModel,
     TripType,
+)
+from baenggipyo.core.result import (
+    PageFields,
 )
 
 from typing import Annotated
@@ -53,7 +55,7 @@ class SkyscannerDeal(FlightModel):
         return super().not_applicable_fields()
 
 
-class SkyscannerDealsResult(BaseModel):
+class SkyscannerDealsResult(PageFields):
     """`deals` 결과."""
 
     model_config = ConfigDict(
@@ -76,15 +78,7 @@ class SkyscannerDealsResult(BaseModel):
         bool,
         Field(description='직항만으로 물었는지')
     ]
-    returned: Annotated[
-        int,
-        Field(description='돌려준 도시 수')
-    ]
-    destinations: Annotated[
+    items: Annotated[
         list[SkyscannerDeal],
         Field(description='스카이스캐너가 고른 도시를 지표 가격이 싼 순으로 (가장 싼 도시들을 고른 것이 아니다)')
     ]
-    notes: Annotated[
-        list[str],
-        Field(exclude=True, description='결과 안내')
-    ] = []

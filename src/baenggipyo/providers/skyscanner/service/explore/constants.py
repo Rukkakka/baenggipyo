@@ -10,7 +10,13 @@ from typing import (
 EXPLORE_DEFAULT_LIMIT: int = 20
 
 
-EXPLORE_MAX_LIMIT: int = 100
+EXPLORE_MAX_LIMIT: int = 200
+
+
+# 어디든지에 청하는 결과 수(`options.maxDestinations`, 광고 포함)이자 서버가 한 번에 주는 최대. 다음 목록을 받는 방법은 없다.
+# 2026-12-19 실측: 키를 빼면 서버 기본 100(도시 100 + 광고 2), 웹 화면은 110 을 청한다. 인천 출발 200·500 은 모두 결과 200(도시 198 + 광고 2)이고 명단·순서가 같았다.
+# 부산은 500 을 청해도 190(도시 188), 군산은 5 라 그보다 적으면 받은 것이 전부다. 웹보다 많이 받는 까닭은 개발 가이드 '웹과 다른 점'
+EXPLORE_MAX_DESTINATIONS: int = 200
 
 
 CITY_LOCATION_TYPE: str = 'City'

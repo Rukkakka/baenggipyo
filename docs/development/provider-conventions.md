@@ -36,7 +36,7 @@ providers/<source>/
 - `dto.py` 를 두지 않는다. 중첩·공통 응답 모델도 `api/models/response/` 에 둔다 (여러 기능이 쓰면 `api/models/response/common.py`).
   공통 베이스는 최상위 모델보다 위에 둔다.
 - service 결과 모델(`SkyscannerFlightSearchResult`, `<Source>ItineraryDetail` 등)은 CLI 출력용이므로 그 기능 폴더의 `models` 에
-  두고 `BaseModel` + `extra='forbid'` 로 만든다. 두 소스가 똑같은 모양으로 내는 결과(`AirportSearchResult`, `search` 의 `SearchSummary`)는
+  두고 목록 결과는 `core.result.PageFields`(목록 `items` 와 페이지 칸), 그 밖에 안내를 가지는 결과는 `core.result.Result` 를 이어 만든다 ([결과 틀](output-contract.md#결과-틀)). `Result` 가 `extra='forbid'` 라 따로 `model_config` 를 두지 않아도 없는 칸을 받지 않는다. 두 소스가 똑같은 모양으로 내는 결과(`AirportSearchResult`, `search` 의 `SearchSummary`)는
   공통 출력 모델처럼 `core/flight.py` 에 하나만 두고, 소스에만 있는 필드는 서브클래스로 붙인다 (`SkyscannerSearchSummary` 의 `total_count`).
 - 검색 결과 폴링, HTML 안의 JSON 꺼내기처럼 소스 고유의 응답 처리 단계가 있으면 `api/` 안의 별도 모듈로 뺀다
   (네이버의 SSE 를 읽는 `api/stream.py` 처럼).
@@ -241,8 +241,8 @@ def run_request_flights_search_v1(
 
 - 다시 묻는 횟수와 전체 시간에 상한을 둔다 (`MAX_POLL_ATTEMPTS`, `POLL_TIMEOUT_SECONDS` 같은 모듈 상수).
   다시 묻는 요청도 요청 제한 훅을 거친다.
-- 상한에 닿으면 에러로 끝내지 않고 받은 데까지 돌려주며, 검색이 끝나지 않았다는 사실을 `notes` 로 알린다.
-- 다시 묻는 요청이 로컬 요청 제한(분당·시간당 상한, 쿨다운)에 걸릴 때도 같다. 받은 결과를 버리지 않고 돌려주며 언제 풀리는지 `notes` 로 알린다.
+- 상한에 닿으면 에러로 끝내지 않고 받은 데까지 돌려주며, 검색이 끝나지 않았다는 사실을 `[일부]` 안내로 알린다 (`has_more` 가 `true`, `total` 은 `null`. [결과 틀](output-contract.md#결과-틀)).
+- 다시 묻는 요청이 로컬 요청 제한(분당·시간당 상한, 쿨다운)에 걸릴 때도 같다. 받은 결과를 버리지 않고 돌려주며 언제 풀리는지 `[일부]` 안내로 알린다.
   앞 응답을 놓은 뒤 거절되면 받은 결과를 잃으므로, 놓기 전에 `RateLimiter.reserve_ahead()` 로 다음 요청의 슬롯을 잡아 둔다 (스카이스캐너 `run_search`).
   미리 보기만 하면 놓은 뒤 예약하기 전에 다른 프로세스가 슬롯을 가져갈 수 있다.
 - 완료 판정은 소스가 주는 상태 값으로만 한다. 결과 수가 늘지 않는다고 완료로 단정하지 않는다.
@@ -311,7 +311,7 @@ baenggipyo 는 사이트를 대체하는 도구가 아니라, 사이트가 로�
 - **사용자가 고른 정렬 (웹에 없어도).** 기본 순서는 웹과 같게 두고, 사용자가 옵션으로 고른 정렬은 출력에 나오는 값(예: 가족 합계
   `total_price_krw`) 기준이면 웹에 없는 정렬이어도 된다. 항공권·가격·수는 바꾸지 않고 순서만 바꾼다. 같은 값끼리는 웹 기본 순서를 지킨다.
 - **사용자가 고른 조건으로 좁히기 (웹에 없는 조건이어도).** 사용자가 옵션으로 준 조건으로 받은 결과의 부분집합만 남긴다. 서버가 받지 않는 조건이면 판정할 값이 응답에 있어야 하고,
-  항공권을 뺄 때는 `notes` 로 알린다 ([서버 필터와 클라이언트 후처리](#서버-필터와-클라이언트-후처리)).
+  항공권을 뺄 때는 `[제외]` 안내로 알린다 ([서버 필터와 클라이언트 후처리](#서버-필터와-클라이언트-후처리)).
 - **웹 UI 에 없지만 서버가 받는 조합.**
 - **웹에서 고를 수 있는 값을 기본으로.** 정렬·기간·좌석 등급처럼 웹 화면에서 고를 수 있는 값을 baenggipyo 기본값으로 삼기.
   웹에서 그 값을 고르면 같은 결과다.

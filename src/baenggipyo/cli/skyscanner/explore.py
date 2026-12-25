@@ -117,4 +117,4 @@ def explore_command(
             max_price_krw=max_price,
             limit=limit,
         )
-        emit(result, pretty, notes=result.notes)
+        emit(result, pretty)

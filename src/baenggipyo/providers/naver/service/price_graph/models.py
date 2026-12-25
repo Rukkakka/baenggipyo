@@ -7,6 +7,7 @@ from baenggipyo.core.flight import (
     FlightModel,
     TripType,
 )
+from baenggipyo.core.result import PageFields
 
 from typing import Annotated
 
@@ -24,7 +25,7 @@ class NaverPriceHistoryDay(FlightModel):
     ]
 
 
-class NaverPriceHistoryResult(FlightModel):
+class NaverPriceHistoryResult(PageFields, FlightModel):
     """`price-history` 결과. 편도에는 오는 날이 없어 `return_date` 키를 뺀다 (해당 없음)."""
 
     origin: Annotated[
@@ -61,20 +62,12 @@ class NaverPriceHistoryResult(FlightModel):
     ]
     average_price_per_adult_krw: Annotated[
         int | None,
-        Field(description='기간 평균 최저가 (원, 성인 1인. 왕복이면 왕복 합계). 네이버가 준 평균을 원 단위로 반올림했다. days 가격의 평균이 아니라 다를 수 있다. 모르면 null')
+        Field(description='기간 평균 최저가 (원, 성인 1인. 왕복이면 왕복 합계). 네이버가 준 평균을 원 단위로 반올림했다. items 가격의 평균이 아니라 다를 수 있다. 모르면 null')
     ]
-    returned: Annotated[
-        int,
-        Field(description='돌려준 날 수 (가격이 기록된 날)')
-    ]
-    days: Annotated[
+    items: Annotated[
         list[NaverPriceHistoryDay],
         Field(description='검색한 날짜별 최저가 (날짜 순). 가격이 기록된 날만 낸다 (기록이 없는 날은 없다)')
     ]
-    notes: Annotated[
-        list[str],
-        Field(exclude=True, description='결과 안내')
-    ] = []
 
     def not_applicable_fields(self) -> frozenset[str]:
         return frozenset({'return_date'}) if self.trip_type == '편도' else frozenset()

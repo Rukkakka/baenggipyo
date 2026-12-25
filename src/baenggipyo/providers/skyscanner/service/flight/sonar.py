@@ -15,6 +15,7 @@ from baenggipyo.core.errors import (
 from baenggipyo.core.flight import (
     SegmentAmenities,
 )
+from baenggipyo.core.notes import note
 from baenggipyo.core.ratelimit import RateLimitedError
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
@@ -147,14 +148,20 @@ def _read_sonar_price(price: SkyscannerSonarPriceModel | None) -> tuple[int | No
 
 def sonar_stopped_note(stopped: BaenggipyoError | httpx.HTTPError | None) -> str:
     """판매처 가격 갱신(폴링)이 끝나기 전에 멈춘 까닭 (`notes` 문구). 요청 제한에 걸렸으면 언제 풀리는지 넣는다."""
+    # 리뷰 오탐 (2026-12-19): 같은 "판매처가 더 있을 수 있음" 이 [일부]·[실패] 로 갈린다는 지적. 일부러 나눴다: [일부] 는 시간 상한·요청 제한이라
+    # 기다렸다 다시 부르면 되고, [실패] 는 요청 실패·세션 ID 없음이다. 태그 정의는 docs/common.md 안내 태그 표 (그 [실패] 칸이 이 갱신 요청을 적었다)
+    # 리뷰 오탐 (2026-12-20): 네이버 flight 운임 조건(fare_rules)은 요청 제한으로 멈춰도 [실패] 라 소스끼리 엇갈린다는 지적.
+    # 네이버 운임 조건은 운임 줄은 다 내고 덤 정보(수하물·환불 조건)만 빠지는 덤 조회라 멈춘 까닭과 상관없이 [실패] 다
+    # (docs/common.md 안내 태그 표의 [실패] 칸이 그 조회를 적었다). 여기는 판매처 가격 갱신이라 위 주석대로
+    # 시간 상한·요청 제한은 [일부], 요청 실패·세션 ID 없음은 [실패] 다
     if stopped is None:
-        return f'스카이스캐너 판매처 가격 갱신이 끝나기 전에(시간 상한 {SONAR_POLL_SECONDS:g}초) 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다'
+        return note('일부', f'스카이스캐너 판매처 가격 갱신이 끝나기 전에(시간 상한 {SONAR_POLL_SECONDS:g}초) 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다')
     # RateLimitedError 가 BaenggipyoError 의 하위라 먼저 본다
     if isinstance(stopped, RateLimitedError):
-        return f"스카이스캐너 판매처 가격 갱신이 끝나기 전에 요청 제한에 걸려({stopped.details['retry_after_seconds']}초 뒤 풀림) 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다"
+        return note('일부', f"스카이스캐너 판매처 가격 갱신이 끝나기 전에 요청 제한에 걸려({stopped.details['retry_after_seconds']}초 뒤 풀림) 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다")
     if isinstance(stopped, BaenggipyoError):
-        return '스카이스캐너 판매처 가격 응답에 세션 ID 가 없어 갱신을 이어서 묻지 못하고 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다'
-    return '스카이스캐너 판매처 가격 갱신 요청이 실패해 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다'
+        return note('실패', '스카이스캐너 판매처 가격 응답에 세션 ID 가 없어 갱신을 이어서 묻지 못하고 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다')
+    return note('실패', '스카이스캐너 판매처 가격 갱신 요청이 실패해 멈춰, 판매처가 더 있거나 가격이 바뀔 수 있습니다')
 
 
 def _sonar_payload(

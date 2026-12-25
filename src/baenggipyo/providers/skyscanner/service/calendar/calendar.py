@@ -48,8 +48,10 @@ def get_calendar(client: SkyscannerClient, origin: SkyscannerPlace, destination:
         origin=origin.code,
         destination=destination.code,
         month=month,
-        returned=len(days),
+        total=len(days),
+        limit=None,
+        has_more=False,
         cheapest_days=cheapest_days(days),
-        days=days,
+        items=days,
         notes=notes,
     )

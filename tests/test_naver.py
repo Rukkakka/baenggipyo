@@ -32,6 +32,11 @@ from baenggipyo.providers.naver.service.common.models import (
     NaverLeg,
     NaverLocation,
 )
+from baenggipyo.providers.naver.service.common.search import (
+    check_next_shape,
+    next_token,
+    read_next,
+)
 from baenggipyo.providers.naver.service.domestic.common import (
     domestic_flight_id,
     fare_per_person,
@@ -285,7 +290,7 @@ def test_search_notes_round_trips_that_return_to_another_airport(monkeypatch: py
     with NaverClient() as client:
         result = search_flights(client, legs, limit=10)
     assert [note for note in result.notes if '다른 공항' in note] == [
-        '갈 때 내린 공항과 다른 공항에서 돌아오거나 다른 공항으로 돌아오는 항공권 1개가 섞여 있습니다 (네이버 웹은 기본으로 빼고 보여 줍니다). journeys 의 공항 코드를 확인하세요'
+        '[범위] 갈 때 내린 공항과 다른 공항에서 돌아오거나 다른 공항으로 돌아오는 항공권 1개가 섞여 있습니다 (네이버 웹은 기본으로 빼고 보여 줍니다). journeys 의 공항 코드를 확인하세요'
     ]
 
 
@@ -331,8 +336,8 @@ def test_price_sort_keeps_server_order_and_total_sort_reorders(monkeypatch: pyte
     with NaverClient() as client:
         by_price = search_flights(client, legs, conditions=conditions, limit=2)
         by_total = search_flights(client, legs, conditions=conditions, sort='합계', limit=2)
-    assert [itinerary.total_price_krw for itinerary in by_price.itineraries] == [300000, 240000]
-    assert [itinerary.total_price_krw for itinerary in by_total.itineraries] == [240000, 300000]
+    assert [itinerary.total_price_krw for itinerary in by_price.items] == [300000, 240000]
+    assert [itinerary.total_price_krw for itinerary in by_total.items] == [240000, 300000]
     assert [payload.flight_filter.limit for payload in sent] == [2, 6]
     assert all(payload.flight_filter.filter['hasCardBenefit'] is False for payload in sent)
 
@@ -349,7 +354,7 @@ def test_event_discount_is_the_price_and_regular_fare_is_kept(monkeypatch: pytes
     legs = [NaverLeg(origin=NaverLocation(code='ICN', type='airport'), destination=NaverLocation(code='NRT', type='airport'), date='2026-11-15')]
     with NaverClient() as client:
         result = search_flights(client, legs, conditions=NaverFlightConditions(children=1), limit=2)
-    discounted, plain = (itinerary.model_dump() for itinerary in result.itineraries)
+    discounted, plain = (itinerary.model_dump() for itinerary in result.items)
     assert (discounted['price_per_adult_krw'], discounted['total_price_krw']) == (268600, 468600)
     assert (discounted['regular_price_per_adult_krw'], discounted['regular_total_price_krw']) == (288600, 488600)
     assert (plain['price_per_adult_krw'], plain['total_price_krw']) == (300000, 500000)
@@ -392,6 +397,72 @@ def test_flight_id_round_trips_search_conditions() -> None:
     ]
     assert parsed_conditions.model_dump() == conditions.model_dump(exclude={'airlines'}) | {'airlines': []}
     assert parsed_ids == itinerary_ids
+
+
+# --- 이어 받기 ---
+
+def test_naver_next_token_round_trips_and_rejects_other_conditions() -> None:
+    def route(date: str) -> list[NaverLeg]:
+        return [NaverLeg(origin=NaverLocation(code='GMP', type='airport'), destination=NaverLocation(code='CJU', type='airport'), date=date)]
+
+    conditions = NaverFlightConditions(adults=2)
+    token = next_token('d', 3, 50, route('2026-11-15'), conditions, None, False, arrival_after='07:45')
+    page = read_next(token, 'd', route('2026-11-15'), conditions, None, False)
+    assert (page.version, page.skip, page.arrival_after, page.only) == (3, 50, '07:45', None)
+    # 방향 표시는 왕복 값에만 붙는다 (편도에 붙은 값은 모양 오류)
+    round_trip = route('2026-11-15') + route('2026-11-15')
+    only_token = next_token('d', 3, 50, round_trip, conditions, None, False, arrival_after='07:45', only='g')
+    only_page = read_next(only_token, 'd', round_trip, conditions, None, False)
+    assert (only_page.only, only_page.arrival_after) == ('g', '07:45')
+    # 처음 검색이 가는 편 전체의 가장 이른 도착을 확인하지 못했다는 `u` 표시는 기준 시각 바로 뒤에 붙고 방향 표시와 함께 쓸 수 있다
+    unconfirmed_token = next_token('d', 3, 50, round_trip, conditions, None, False, arrival_after='07:45', only='o', arrival_unconfirmed=True)
+    assert unconfirmed_token.endswith('-0745u-o')
+    unconfirmed_page = read_next(unconfirmed_token, 'd', round_trip, conditions, None, False)
+    assert (unconfirmed_page.arrival_unconfirmed, unconfirmed_page.arrival_after, unconfirmed_page.only) == (True, '07:45', 'o')
+    assert page.arrival_unconfirmed is False
+    # 기준 시각 없이 `u` 만 붙은 값은 모양 오류다
+    table = token.split('-')[2]
+    with pytest.raises(BaenggipyoError) as bare_u:
+        read_next(f'd3-50-{table}u', 'd', route('2026-11-15'), conditions, None, False)
+    assert bare_u.value.code == 'INVALID_ARGUMENT'
+    for other in (
+        lambda: read_next(token, 'd', route('2026-11-16'), conditions, None, False),
+        lambda: read_next(token, 'd', route('2026-11-15'), NaverFlightConditions(adults=3), None, False),
+        lambda: read_next(token, 'i', route('2026-11-15'), conditions, None, False),
+    ):
+        with pytest.raises(BaenggipyoError) as mismatch:
+            other()
+        assert (mismatch.value.code, mismatch.value.details['reason']) == ('INVALID_ARGUMENT', 'NEXT_MISMATCH')
+    # 순서만 다른 항공사와 국내선이 무시하는 --card 는 같은 조건이고, 항공사 집합이나 국제선 --card 가 다르면 다른 조건이다
+    ke_oz = next_token('i', 3, 50, route('2026-11-15'), NaverFlightConditions(airlines=['KE', 'OZ']), None, False)
+    assert read_next(ke_oz, 'i', route('2026-11-15'), NaverFlightConditions(airlines=['OZ', 'KE']), None, False).skip == 50
+    card = next_token('d', 3, 50, route('2026-11-15'), NaverFlightConditions(card_benefit=True), None, False)
+    assert read_next(card, 'd', route('2026-11-15'), NaverFlightConditions(card_benefit=False), None, False).skip == 50
+    # 국내선이 무시하는 --direct 와, 편도·가는 편만(-g)에서 서버 정렬이 같은 --sort 없음·출발시각 도 같은 조건이다
+    direct = next_token('d', 3, 50, route('2026-11-15'), conditions, None, False)
+    assert read_next(direct, 'd', route('2026-11-15'), NaverFlightConditions(adults=2, direct=True), '출발시각', False).skip == 50
+    assert read_next(only_token, 'd', round_trip, conditions, '출발시각', False).only == 'g'
+    # 두 방향을 다 받는 왕복은 오는 편 기본이 늦은 순이라 --sort 출발시각 과 다른 조건이다
+    both = next_token('d', 3, 50, round_trip, conditions, None, False)
+    with pytest.raises(BaenggipyoError) as round_sort:
+        read_next(both, 'd', round_trip, conditions, '출발시각', False)
+    assert round_sort.value.details['reason'] == 'NEXT_MISMATCH'
+    for kind, made, read in (
+        ('i', NaverFlightConditions(card_benefit=True), NaverFlightConditions(card_benefit=False)),
+        ('i', NaverFlightConditions(airlines=['KE']), NaverFlightConditions(airlines=['KE', 'OZ'])),
+    ):
+        with pytest.raises(BaenggipyoError) as differ:
+            read_next(next_token(kind, 3, 50, route('2026-11-15'), made, None, False), kind, route('2026-11-15'), read, None, False)
+        assert differ.value.details['reason'] == 'NEXT_MISMATCH'
+    with pytest.raises(BaenggipyoError) as malformed:
+        read_next('d3-50', 'd', route('2026-11-15'), conditions, None, False)
+    assert malformed.value.code == 'INVALID_ARGUMENT'
+    with pytest.raises(BaenggipyoError) as bad_shape:
+        check_next_shape('abc')
+    assert bad_shape.value.code == 'INVALID_ARGUMENT'
+    with pytest.raises(BaenggipyoError) as one_way_only:
+        read_next(only_token, 'd', route('2026-11-15'), conditions, None, False)
+    assert one_way_only.value.code == 'INVALID_ARGUMENT'
 
 
 # --- 국내선 ---

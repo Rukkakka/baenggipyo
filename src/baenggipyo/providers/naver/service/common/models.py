@@ -13,6 +13,7 @@ from baenggipyo.core.flight import (
     Offer,
     SearchSummary,
 )
+from baenggipyo.core.result import PageFields
 from baenggipyo.providers.naver.api.models.request.common import (
     NaverLocationType,
 )
@@ -284,7 +285,7 @@ class NaverOffer(Offer):
         return super().brief_omitted_fields() | {'regular_price_per_adult_krw', 'regular_total_price_krw'}
 
 
-class NaverFlightSearchResult(BaseModel, Generic[ItineraryT]):
+class NaverFlightSearchResult(PageFields, Generic[ItineraryT]):
     """`search flights` 결과. 국제선은 `NaverItinerary`, 국내선 편도는 `NaverDomesticItinerary` 로 매긴다 (같은 모양)."""
 
     model_config = ConfigDict(
@@ -295,15 +296,7 @@ class NaverFlightSearchResult(BaseModel, Generic[ItineraryT]):
         SearchSummary,
         Field(description='검색 조건')
     ]
-    returned: Annotated[
-        int,
-        Field(description='돌려준 항공권 수')
-    ]
-    itineraries: Annotated[
+    items: Annotated[
         list[ItineraryT],
         Field(description='항공권 (정렬 순서대로)')
     ]
-    notes: Annotated[
-        list[str],
-        Field(exclude=True, description='결과 안내 (emit 의 notes 로 낸다)')
-    ] = []

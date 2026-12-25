@@ -28,10 +28,15 @@ from baenggipyo.core.flight import (
     shown_offers,
 )
 from baenggipyo.core.http.errors import raise_for_status
+from baenggipyo.core.notes import note
 from baenggipyo.core.place import (
     check_place_inputs,
     pick_place,
     resolve_route,
+)
+from baenggipyo.core.result import (
+    PAGE_FIELDS,
+    PageFields,
 )
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.models.request.common import (
@@ -78,7 +83,7 @@ def test_usage_errors_are_json_with_exit_2(
 def test_success_exit_zero_and_json_stdout(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(['limits', '--compact']) == 0
     captured = capsys.readouterr()
-    assert [source['source'] for source in json.loads(captured.out)['sources']] == ['naver', 'skyscanner']
+    assert [source['source'] for source in json.loads(captured.out)['result']['sources']] == ['naver', 'skyscanner']
     assert captured.err == ''
 
 
@@ -170,11 +175,26 @@ def test_request_built_from_response_fails_as_parse_error(capsys: pytest.Capture
     assert exited.value.exit_code == 1 and stderr_error(capsys)['code'] == 'PARSE_ERROR'
 
 
-def test_notes_come_first_and_vanish_when_empty(capsys: pytest.CaptureFixture[str]) -> None:
+def test_emit_wraps_result_with_tagged_notes(capsys: pytest.CaptureFixture[str]) -> None:
     emit({'returned': 0}, pretty=False, notes=['안내'])
-    assert list(json.loads(capsys.readouterr().out)) == ['notes', 'returned']
+    assert json.loads(capsys.readouterr().out) == {'notes': ['[참고] 안내'], 'result': {'returned': 0}}
     emit({'returned': 0}, pretty=False, notes=[])
-    assert list(json.loads(capsys.readouterr().out)) == ['returned']
+    assert json.loads(capsys.readouterr().out) == {'notes': [], 'result': {'returned': 0}}
+
+
+def test_emit_orders_page_fields_and_merges_notes(capsys: pytest.CaptureFixture[str]) -> None:
+    class Numbers(PageFields):
+        items: list[int]
+        extra: str
+
+    result = Numbers(total=3, limit=2, has_more=True, items=[1, 2], extra='x', notes=[note('일부', '더 있음'), '중복', '중복'])
+    emit(result, pretty=False, notes=['먼저'])
+    out = json.loads(capsys.readouterr().out)
+    assert list(out['result']) == [*PAGE_FIELDS, 'extra', 'items']
+    assert out['result']['returned'] == 2
+    assert out['notes'] == ['[참고] 먼저', '[일부] 더 있음', '[참고] 중복']
+    with pytest.raises(ValueError):
+        Numbers(total=None, total_approximate=True, limit=2, has_more=None, items=[], extra='x')
 
 
 def test_four_letter_code_is_rejected_before_any_request() -> None:

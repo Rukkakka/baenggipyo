@@ -7,11 +7,12 @@ from baenggipyo.core.flight import (
     FlightModel,
     TripType,
 )
+from baenggipyo.core.result import PageFields
 
 from typing import Annotated
 
 
-class NaverExploreResult(FlightModel):
+class NaverExploreResult(PageFields, FlightModel):
     """`explore` 결과. 편도에는 여행 일수가 없어 `trip_days` 키를 뺀다 (해당 없음)."""
 
     origin: Annotated[
@@ -30,18 +31,10 @@ class NaverExploreResult(FlightModel):
         int | None,
         Field(description='왕복 여행 일수. 왕복일 때만 키가 있다')
     ] = None
-    returned: Annotated[
-        int,
-        Field(description='돌려준 목적지 수')
-    ]
-    destinations: Annotated[
+    items: Annotated[
         list[Destination],
         Field(description='목적지 (싼 순)')
     ]
-    notes: Annotated[
-        list[str],
-        Field(exclude=True, description='결과 안내')
-    ] = []
 
     def not_applicable_fields(self) -> frozenset[str]:
         return frozenset({'trip_days'}) if self.trip_type == '편도' else frozenset()

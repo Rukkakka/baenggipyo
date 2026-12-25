@@ -224,4 +224,4 @@ def search_flights_command(
         )
         legs = resolve_legs(client, raw_legs)
         result = search_flights(client, legs, conditions=conditions, sort=sort_by, limit=limit)
-        emit(result, pretty, notes=result.notes, brief=brief)
+        emit(result, pretty, brief=brief)

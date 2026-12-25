@@ -52,6 +52,13 @@ CABIN_LETTER_BY_LABEL: dict[CabinClass, str] = {
 CABIN_BY_LETTER: dict[str, CabinClass] = {letter: label for label, letter in CABIN_LETTER_BY_LABEL.items()}
 
 
+# 같은 날 왕복의 오는 편 기준 시각(가는 편 전체 중 가장 이른 도착)을 찾으려고 가는 편을 출발시각순으로 받는 수.
+# 가격순·소요시간순으로 받은 몇 편 밖에 더 일찍 도착하는 가는 편이 있어서다 (2026-12-23 김포→제주 같은 날 왕복: --sort 가격 --limit 5 의
+# 기준 07:40, 출발시각순 첫 편은 06:00 출발·07:15 도착. 2026-12-20 같은 검색 캐시에서 가격순 200편 전체의 최저 도착도 07:15).
+# 서버는 도착시각 정렬(segment.arrival.time)을 받지 않고 가격순 그대로 주고(2026-12-20 실측), 응답 status 에도 시각 범위 요약이 없다
+EARLIEST_ARRIVAL_PROBE_LIMIT: int = 50
+
+
 # 국내선 가격순(minFare)은 카드 할인이 있어도 대표 가격 순이라 국제선처럼 더 받아 다시 세우지 않는다 (2026-11-01 김포↔제주 11/20·22 왕복
 # 50+50편: 카드 할인 있는 편 43·40편이 섞여도 price_per_adult_krw 가 오름차순).
 # '합계' 는 서버 가격순(minFare)으로 받아 search_domestic_flights 가 모든 승객 합계(total_price_krw)로 다시 세운다

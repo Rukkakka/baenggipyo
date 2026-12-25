@@ -52,7 +52,7 @@ Claude Code 에 "11월 20일 인천에서 오사카 가는 편도 항공권 중 
 - **로그인·API 키·설정 파일이 없다.** 로그인하지 않은 사람이 사이트에서 볼 수 있는 정보만 조회한다 ([원칙](https://github.com/Rukkakka/baenggipyo#원칙-로그인-없는-기능만))
 - **금액은 전부 원 정수**(`*_krw`), **시각은 각 공항 현지 시각**(`YYYY-MM-DDTHH:MM`), 소요 시간은 분이다
 - 매진·만료된 운임은 내보내지 않고, 가격을 캐시하지 않는다
-- 조회 범위·제한·조건 해석은 결과의 `notes` 로 알린다
+- 결과는 `{"notes", "result"}` 하나다. 조회 범위·제한·조건 해석은 맨 위 `notes` 로 알리고(종류 태그 `[일부]`·`[제외]` 등으로 시작), 목록은 `result.items` 에 있다 ([결과 틀](https://github.com/Rukkakka/baenggipyo/blob/main/docs/common.md#결과-틀))
 - 기본 출력이 요약이라(`--full` 로 전부) 에이전트의 토큰을 아끼고, `--limit`·`--offer-urls` 로 더 줄인다
 - 모든 요청이 소스별 요청 제한을 지나고, 그 상태를 모든 baenggipyo 프로세스가 함께 쓴다
 
@@ -66,41 +66,48 @@ baenggipyo naver search flights ICN KIX --depart 2026-11-20 --limit 2
 
 ![uv 로 baenggipyo 를 설치하고 네이버 항공권에서 인천→간사이 편도 최저가 3편을 직접 조회하는 터미널 데모](https://raw.githubusercontent.com/Rukkakka/baenggipyo/main/docs/demo/demo.gif)
 
-결과는 stdout 에 JSON 하나로 나온다 (에러는 stderr 에 JSON). 아래는 위 명령의 실제 출력에서 두 번째 항공권과 일부 키를 줄인 것이다 (2026-10-21 조회).
+결과는 stdout 에 JSON 하나로 나온다 (에러는 stderr 에 JSON). 아래는 위 명령의 출력 모양이다. 두 번째 항공권과 일부 키를 줄였고 값은 2026-10-21 조회 때의 것이다 (`notes`·`next` 는 2026-12-19 출력 모양에 맞췄다).
 
 ```json
 {
-  "notes": ["조건에 맞는 항공권이 더 있을 수 있습니다. 정렬 순서 앞의 2개만 보여 줍니다 (--limit 최대 50)"],
-  "search": {
-    "trip_type": "편도",
-    "legs": [{ "origin": "ICN", "destination": "KIX", "date": "2026-11-20" }],
-    "cabin": "일반석",
-    "adults": 1,
-    "url": "https://flight.naver.com/flights/international/ICN:airport-KIX:airport-20261120?adult=1&fareType=Y"
-  },
-  "returned": 2,
-  "itineraries": [
-    {
-      "id": "Y-100-0-ICNaKIXa20261120~20261120ICNKIXTW0307",
-      "journeys": [
-        {
-          "departure_airport": "ICN",
-          "arrival_airport": "KIX",
-          "departure_at": "2026-11-20T20:20",
-          "arrival_at": "2026-11-20T22:10",
-          "duration_minutes": 110,
-          "stops": 0,
-          "stopover_airports": [],
-          "segments": [{ "airline": "트리니티항공", "flight_number": "TW307" }]
-        }
-      ],
-      "total_price_krw": 187666,
-      "price_per_adult_krw": 187666,
-      "seller_count": 3,
-      "cheapest_seller": "Agoda",
-      "baggage_included": true
-    }
-  ]
+  "notes": ["[일부] 조건에 맞는 항공권이 더 있을 수 있습니다. 정렬 순서 1~2번째를 보여 줍니다. 다음 묶음은 같은 조건에 --next 로 이 값을 붙여 부르세요: i0-2-46f881cb (처음 검색 뒤 약 15분 안, --limit 최대 200)"],
+  "result": {
+    "total": null,
+    "total_approximate": false,
+    "returned": 2,
+    "limit": 2,
+    "has_more": true,
+    "next": "i0-2-46f881cb",
+    "search": {
+      "trip_type": "편도",
+      "legs": [{ "origin": "ICN", "destination": "KIX", "date": "2026-11-20" }],
+      "cabin": "일반석",
+      "adults": 1,
+      "url": "https://flight.naver.com/flights/international/ICN:airport-KIX:airport-20261120?adult=1&fareType=Y"
+    },
+    "items": [
+      {
+        "id": "Y-100-0-ICNaKIXa20261120~20261120ICNKIXTW0307",
+        "journeys": [
+          {
+            "departure_airport": "ICN",
+            "arrival_airport": "KIX",
+            "departure_at": "2026-11-20T20:20",
+            "arrival_at": "2026-11-20T22:10",
+            "duration_minutes": 110,
+            "stops": 0,
+            "stopover_airports": [],
+            "segments": [{ "airline": "트리니티항공", "flight_number": "TW307" }]
+          }
+        ],
+        "total_price_krw": 187666,
+        "price_per_adult_krw": 187666,
+        "seller_count": 3,
+        "cheapest_seller": "Agoda",
+        "baggage_included": true
+      }
+    ]
+  }
 }
 ```
 

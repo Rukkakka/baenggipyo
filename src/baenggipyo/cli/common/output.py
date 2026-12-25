@@ -35,6 +35,11 @@ from baenggipyo.core.errors import BaenggipyoError
 from baenggipyo.core.flight import (
     BRIEF_CONTEXT_KEY,
 )
+from baenggipyo.core.notes import tagged_notes
+from baenggipyo.core.result import (
+    PAGE_FIELDS,
+    Result,
+)
 from baenggipyo.core.schema import is_request_validation_error
 
 from typing import (
@@ -69,32 +74,46 @@ def _dumps(data: Any, pretty: bool | None) -> str:
     )
 
 
+def _order_pages(value: Any) -> Any:
+    """결과 안을 끝까지 돌며 목록 결과(`items` 와 페이지 칸 여섯이 모두 있는 dict)의 키를 페이지 칸 → 나머지 → `items` 순으로 세운다.
+
+    칸이 일부만 있는 dict 와 그 밖의 dict·list 는 모양 그대로 두고 안쪽만 돈다.
+    """
+    if isinstance(value, list):
+        return [_order_pages(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    ordered = {key: _order_pages(item) for key, item in value.items()}
+    if 'items' not in ordered or not all(key in ordered for key in PAGE_FIELDS):
+        return ordered
+    rest = {key: item for key, item in ordered.items() if key not in PAGE_FIELDS and key != 'items'}
+    return {**{key: ordered[key] for key in PAGE_FIELDS}, **rest, 'items': ordered['items']}
+
+
 def emit(
-    data: BaseModel | list[BaseModel] | dict[str, Any],
+    data: BaseModel | dict[str, Any],
     pretty: bool | None = None,
     notes: list[str] | None = None,
     brief: bool = False,
 ) -> None:
-    """결과를 JSON 으로 stdout 에 쓴다.
+    """결과를 `{"notes": [...], "result": {...}}` 한 덩어리 JSON 으로 stdout 에 쓴다.
 
     값을 모르는 필드는 `null` 로 남기고, 그 항공권에 해당 없는 필드는 출력 모델이 키째 뺀다.
 
-    `notes` 가 있으면 맨 앞에 붙이고, 없으면 키를 뺀다 (모호한 공항 안내, 일부만 돌려준 안내 등). `brief` 면 출력 모델이
-    요약에서 빼는 필드도 뺀다 (`--brief`). "가격은 조회 시점 값이고 예약은 원 사이트에서" 같은 늘 같은 안내는 결과마다 붙이지
-    않고 `baenggipyo guide` 와 `--help` 에 둔다 (에이전트 대화에 같은 문장이 결과마다 쌓인다).
+    `notes` 는 안내가 없어도 `[]` 로 늘 나온다. 안내마다 종류 태그(`[일부]`·`[참고]` 등)가 붙고(없으면 `[참고]`) 같은 안내는 하나만 남는다.
+    `data` 가 `Result` 면 넘겨받은 `notes` 뒤에 그 결과의 안내가 붙는다. 목록 결과는 `result` 안에서 페이지 칸 여섯 → 그 명령의 다른 칸 →
+    `items` 순이다. `brief` 면 출력 모델이 요약에서 빼는 필드도 뺀다 (`--brief`). "가격은 조회 시점 값이고 예약은 원 사이트에서" 같은
+    늘 같은 안내는 결과마다 붙이지 않고 `baenggipyo guide` 와 `--help` 에 둔다 (에이전트 대화에 같은 문장이 결과마다 쌓인다).
     """
     context = {BRIEF_CONTEXT_KEY: True} if brief else None
+    all_notes = list(notes or [])
     if isinstance(data, BaseModel):
-        payload: Any = data.model_dump(mode='json', context=context)
-    elif isinstance(data, list):
-        payload = [item.model_dump(mode='json', context=context) for item in data]
+        if isinstance(data, Result):
+            all_notes.extend(data.notes)
+        payload: dict[str, Any] = data.model_dump(mode='json', context=context)
     else:
-        payload = data
-    if notes:
-        if not isinstance(payload, dict):
-            payload = {'items': payload}
-        payload = {'notes': notes, **payload}
-    typer.echo(_dumps(payload, pretty))
+        payload = dict(data)
+    typer.echo(_dumps({'notes': tagged_notes(all_notes), 'result': _order_pages(payload)}, pretty))
 
 
 def emit_error(

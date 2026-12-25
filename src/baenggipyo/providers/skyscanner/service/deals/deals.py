@@ -7,6 +7,7 @@ from decimal import (
 )
 
 from baenggipyo.core.errors import BaenggipyoError
+from baenggipyo.core.notes import note
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
 from baenggipyo.providers.skyscanner.api.models.request.common import CURRENCY
@@ -142,23 +143,27 @@ def _deals_from(
     if deals:
         # --limit 이 이미 상한이면 늘리라고 하지 않는다 (51 부터는 사용법 오류다)
         more = f'--limit 을 늘리면 더 많은 도시가 올 수 있고(최대 {DEALS_MAX_LIMIT}), ' if limit < DEALS_MAX_LIMIT else ''
-        notes.append(f'지표 가격(추정가)이고 날짜는 주지 않습니다. 고른 도시는 {find_dates_phrase(round_trip=round_trip, direct=direct, month=month)}. {DEALS_PICKED_NOTE}. {more}모든 도시의 최저가는 {explore_phrase} 보세요')
+        notes.append(f'지표 가격(추정가)이고 날짜는 주지 않습니다. 고른 도시는 {find_dates_phrase(round_trip=round_trip, direct=direct, month=month)}. {DEALS_PICKED_NOTE}. {more}더 많은 도시(출발지마다 최대 약 200곳)의 최저가는 {explore_phrase} 보세요')
         if unpriced:
-            notes.append(f'지표 가격이 없는 도시 {unpriced}곳은 뺐습니다')
+            notes.append(note('제외', f'지표 가격이 없는 도시 {unpriced}곳은 뺐습니다'))
     else:
         # 도시가 왔는데 모두 지표 가격이 없는 것과 도시를 아예 주지 않은 것을 가른다. 직항만으로 물었으면 그것이 까닭일 수 있다
         reason = f'스카이스캐너가 준 도시 {unpriced}곳에 모두 지표 가격이 없습니다' if unpriced else DEALS_EMPTY_NOTE
         direct_tip = '직항만으로 물어 비었을 수 있으니 --direct 를 빼거나, ' if direct else ''
         notes.append(f'{reason}. {direct_tip}달을 바꾸거나 {_explore_phrase(round_trip, False, month)} 찾아 보세요')
     if unreadable:
-        notes.append(f'금액을 원 단위로 읽을 수 없는 도시 {unreadable}곳은 뺐습니다')
+        notes.append(note('제외', f'금액을 원 단위로 읽을 수 없는 도시 {unreadable}곳은 뺐습니다'))
     return SkyscannerDealsResult(
         origin=origin.code,
         trip_type='왕복' if round_trip else '편도',
         month=month,
         direct=direct,
-        returned=len(deals),
-        destinations=deals,
+        # 스카이스캐너는 청한 수보다 적게 줘도 더 청하면 더 준다 (2026-12-19 SEL 2027-01 왕복: limit 6 에 4곳, limit 12 에 10곳).
+        # 다 받았는지 몰라 늘 null (리뷰 수정 2026-12-19)
+        total=None,
+        limit=limit,
+        has_more=None,
+        items=deals,
         notes=notes,
     )
 

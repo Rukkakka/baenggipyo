@@ -7,6 +7,7 @@ from baenggipyo.core.dates import (
 from baenggipyo.core.flight import (
     Destination,
 )
+from baenggipyo.core.notes import in_parens, limit_max_hint, note
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.api.models.request.explore import (
@@ -104,25 +105,27 @@ def explore(
         # 빈 목록만 나가면 "갈 곳이 없다" 로 읽힌다. 나라 코드는 형식만 검사해 ISO 가 아닌 코드도 서버에 가고, 서버는 에러 없이 0곳을 준다
         # (2026-11-08 인천 출발 --country UK 0곳, GB 는 LHR·LGW·GLA). 웹 기본 필터 밖이라 0곳일 수도 있다
         # (2026-11-28 인천 출발 --country BR 0곳: BR 은 올바른 코드라 24시간 필터 안에 드는 목적지가 없을 수 있다)
-        note = (
+        empty_note = (
             '조건에 맞는 목적지가 없습니다. 네이버가 최근 검색에서 모은 가격이 없거나, 웹 어디든지처럼 '
             f'소요시간 {WEB_DURATION_HOURS[1]}시간 이하·가격 {_man_won(WEB_PRICE_RANGE_KRW[0])}~{_man_won(WEB_PRICE_RANGE_KRW[1])} 원·'
             '지도에 놓을 수 있는 목적지만 받아 그 밖입니다'
         )
         if countries:
-            note += f'. 나라 코드는 ISO 2자리인지도 확인하세요 (영국 GB, 미국 US): {",".join(countries)}'
-        notes.append(note)
+            empty_note += f'. 나라 코드는 ISO 2자리인지도 확인하세요 (영국 GB, 미국 US): {",".join(countries)}'
+        notes.append(empty_note)
     if len(rows) < len(found):
         # 가격순으로 세울 수 없어 뺀다. 알리지 않으면 인기 목적지가 말없이 빠진다
-        notes.append(f'최저가를 주지 않은 목적지 {len(found) - len(rows)}곳은 뺐습니다')
+        notes.append(note('제외', f'최저가를 주지 않은 목적지 {len(found) - len(rows)}곳은 뺐습니다'))
     if len(rows) > limit:
-        notes.append(f'목적지 {len(rows)}곳 중 싼 순 {limit}곳만 보여 줍니다 (--limit 최대 {EXPLORE_MAX_LIMIT})')
+        notes.append(note('일부', f'목적지 {len(rows)}곳 중 싼 순 {limit}곳만 보여 줍니다{in_parens(limit_max_hint(limit, EXPLORE_MAX_LIMIT))}'))
     return NaverExploreResult(
         origin=origin_code,
         trip_type='왕복' if round_trip else '편도',
         month=month,
         trip_days=trip_days,
-        returned=len(destinations),
-        destinations=destinations,
+        total=len(rows),
+        limit=limit,
+        has_more=len(rows) > limit,
+        items=destinations,
         notes=notes,
     )

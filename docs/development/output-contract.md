@@ -2,13 +2,13 @@
 
 baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력 형식이 곧 공개 API 다.
 여기 적힌 규칙을 바꾸는 변경은 `docs/common.md`와 해당 소스 CLI 문서의 출력 규칙·사용 지침도 함께 고친다.
-구현은 `cli/common/output.py`, `cli/app.py` 의 `run()`, `core/flight.py`.
+구현은 `cli/common/output.py`, `cli/app.py` 의 `run()`, `core/flight.py`, `core/result.py`, `core/notes.py`.
 
 ## stdout / stderr
 
 아래 JSON 계약은 조회 결과와 에러에 적용한다. `--help`·자동완성·`guide`(LLM 가이드 `docs/llm.md`)·`--version`은 CLI 텍스트를 출력하고, `--verbose`는 stderr에 진행 로그를 추가한다.
 
-- **결과는 stdout 에 JSON 하나.** `emit()` 으로만 쓴다. `print` 나 로그를 stdout 에 쓰지 않는다.
+- **결과는 stdout 에 JSON 하나 `{"notes": [...], "result": {...}}`.** `emit()` 으로만 쓴다. `print` 나 로그를 stdout 에 쓰지 않는다 ([결과 틀](#결과-틀)).
 - **에러는 stderr 에 `{"error": {...}}` JSON 하나.** `emit_error()` 로만 쓴다. 사용법 오류
   (없는 옵션, 잘못된 값, 인자 누락)도 마찬가지다. 이를 위해 `run()` 이 Typer 를
   `standalone_mode=False` 로 돌려 Click 예외를 직접 잡는다.
@@ -20,6 +20,35 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   `ensure_ascii=False` 로 한글을 그대로 쓴다.
 - `--help` 도 같은 기준이다. 터미널이면 Rich 상자로, 파이프면 Click 평문으로 쓴다 (`cli/common/output.py` 의 `HELP_MARKUP_MODE` 를 최상위 Typer 의
   `rich_markup_mode` 로 넘긴다). 파이프의 Rich 상자는 80칸 안에 테두리·여백을 넣느라 같은 도움말이 두 배 넘게 길고 설명을 `…` 로 잘랐다 (2026-10-15).
+
+## 결과 틀
+
+모든 명령의 stdout 은 `{"notes": [...], "result": {...}}` 하나다 (`limits`·`install-browser` 도). 사용자 문서는 [공통 사용 규칙의 결과 틀](../common.md#결과-틀)이고, 이 절은 그것을 만드는 규약이다. 구현은 `cli/common/output.py` 의 `emit()`, `core/result.py`, `core/notes.py`.
+
+- `notes` 는 안내가 없어도 `[]` 로 늘 있다. `emit()` 이 `notes=` 인자와 결과 모델(`Result`)의 `notes` 필드를 합쳐 맨 위에 내고, 같은 안내는 처음 것 하나만 남긴다 (`tagged_notes`). 결과 모델의 `notes` 는 `exclude=True` 라 `result` 안에는 나오지 않는다.
+- 한 건을 돌려주는 결과(`flight`)는 `result` 안이 그 항공권의 칸이다 (네이버 국제선·스카이스캐너 상세 모델은 `Itinerary` 를 잇고, 네이버 국내선은 `flights[]`·`offers` 를 가진 따로인 모양이다. 안내는 `emit(..., notes=...)` 로 넘긴다). 목록을 돌려주는 결과는 `core.result.PageFields`(`Result` 를 잇는다)를 잇고 목록은 늘 `items` 라는 이름이다. 새 결과 모델은 목록이면 `PageFields`, 안내를 가지는 그 밖의 결과이면 `Result` 를 잇는다. `Result` 가 `extra='forbid'` 라 둘 다 없는 칸(오타)을 받지 않는다. 항공권에 딸린 보조 목록(`offers`·`cheapest_days`·`journeys`·`segments`·`search.legs`)은 이름을 그대로 둔다.
+- 칸 순서는 페이지 칸 여섯(`PAGE_FIELDS`: `total`·`total_approximate`·`returned`·`limit`·`has_more`·`next`) → 그 명령의 다른 칸 → `items`(맨 끝)이다. `emit()` 이 `items` 와 페이지 칸 여섯이 모두 있는 dict 는 중첩된 것까지 이 순서로 세우므로 모델의 필드 선언 순서에 기대지 않는다 (네이버 국내선 왕복의 `legs[]` 가 그 예다).
+- `PageFields` 는 `returned` 를 `items` 길이로 채운다. `total` 이 `null`(모름)인데 `total_approximate` 가 `true` 이면 모델 검증이 막는다. `next` 는 이어 받기 값이다. 네이버 `search flights` 만 채우고(국내선 왕복은 `legs[].next`) 나머지는 늘 `null` 이다 (구현은 [네이버 가이드](providers/naver.md#페이지네이션과-조건-처리)).
+- **`total` 은 같은 조건에 맞는 수다.** baenggipyo 가 뺀 항목(`[제외]` 안내가 알리는 것)은 세지 않고 `--limit` 으로 자르기 전의 수로 센다. 서버가 더 줄 수 있는데 다 받지 않았으면(요청한 수만큼 꽉 채워 왔거나 검색이 덜 끝났을 때) 세지 않고 `null`(모름)이다. 이어 받은 묶음(`--next`)은 앞 묶음을 다시 세지 않아 늘 `null` 이다 (이때 `has_more` 는 `false` 여도 된다). `search airports` 는 서버가 한 번에 주는 최대 수(두 소스 모두 10개)만큼 후보가 왔으면 `null`, 덜 왔으면 받은 후보 수다.
+- **`has_more` 가 `true` 면 `notes` 에 `[일부]` 안내가 있어야 한다.** 칸만 보고 읽는 쪽도, 안내만 읽는 쪽도 같은 사실을 얻어야 한다. `false` 는 다 받았다는 뜻이고, 서버가 더 주는지 모르면 `null` 이다 (네이버 검색의 마지막 이벤트에 완료 표시가 없을 때 등). 안내 태그도 그 사실이 있을 때만 붙인다: `[제외]` 는 실제로 뺀 것이 있을 때만이고, 조건을 걸었지만 빠진 것이 없으면 걸렀다는 안내는 `[참고]` 다. `deals` 는 서버가 청한 수보다 적게 줘도 더 청하면 더 줄 수 있어 `has_more` 가 늘 `null` 이고, 스카이스캐너가 고른 도시만 준다는 사실은 `[참고]` 안내로 알린다. `[일부]` 는 `flight` 처럼 목록이 아닌 결과에도 쓴다 (판매처 운임이 `--limit` 보다 많을 때).
+- `limit` 은 그 명령의 `--limit` 값이고, `--limit` 이 없는 명령(스카이스캐너 `calendar`, 네이버 `price-history`)과 그 조회에 쓰지 않는 경우(네이버 `calendar` 의 달·`--depart` 조회)는 `null` 이다. `total_approximate` 는 지금 두 소스 모두 늘 `false` 다.
+
+### 안내 태그
+
+안내는 종류를 맨 앞에 붙여 읽는 쪽이 문장을 다 읽지 않고도 무엇을 알리는지 가르게 한다. 안내를 만드는 자리(service)에서 `core.notes.note(종류, 글)` 로 붙인다 (`note('일부', '조건에 맞는 항공권이 …')` → `[일부] 조건에 맞는 …`).
+
+| 종류 | 쓰는 때 |
+| --- | --- |
+| `일부` | 같은 조건으로 더 있을 수 있다 (`--limit` 에 잘림, 시간 상한·요청 제한에 검색이 덜 끝남, 판매처 운임이 `--limit` 보다 많음) |
+| `범위` | 찾은 범위가 요청과 다르다 (주변 공항, 갈 때 내린 공항과 다른 공항으로 돌아옴) |
+| `제외` | 받은 것 중 뺀 항공권·도시·운임이 있다 (조건으로 거른 것 포함) |
+| `모호` | 같은 이름이 여러 곳이라 하나를 골랐다 (지금은 쓰는 안내가 없다) |
+| `실패` | 덤으로 하는 조회가 실패했다 (네이버 `flight` 의 운임 조건, 네이버 국내선 같은 날 왕복의 가는 편 확인 조회, 스카이스캐너 `flight` 의 판매처 가격 갱신 요청) |
+| `참고` | 그 밖에 읽을 때 알 것 |
+
+- 태그 없이 만든 안내는 출력할 때 `[참고]` 가 붙는다. 그래서 `참고` 는 직접 붙이지 않아도 된다.
+- 말머리가 있는 안내(`가는 편: …`)는 `core.notes.prefixed(말머리, 글)` 로 붙여 태그가 맨 앞에 있게 한다 (`[일부] 가는 편: …`).
+- 종류는 `NoteKind` 에 정의되어 있다. 새 종류를 더하면 이 표와 `docs/common.md`·`docs/llm.md` 의 태그 설명도 함께 고친다.
 
 ## 에러
 
@@ -56,8 +85,8 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 
 - 쓰이는 코드: `INVALID_ARGUMENT`, `AIRPORT_NOT_FOUND`, `AIRPORT_AMBIGUOUS`, `ROUTE_NOT_SUPPORTED`, `FARE_UNAVAILABLE`, `NOT_FOUND`,
   `RATE_LIMITED`, `UPSTREAM_ERROR`, `NETWORK_ERROR`, `PARSE_ERROR`, `INTERNAL_ERROR`, `INTERRUPTED`, `CLI_ERROR`, `BROWSER_UNAVAILABLE`,
-  `BROWSER_INSTALL_FAILED`.
-  새 코드를 만들면 공통 사용 문서의 exit code 표와 오류 대응에 추가한다.
+  `BROWSER_INSTALL_FAILED`. 새 코드를 만들면 공통 사용 문서의 exit code 표와 오류 대응에 추가한다.
+- `INVALID_ARGUMENT` 의 `reason` 은 네이버 `search flights --next` 가 `NEXT_EXPIRED`(이어 받을 검색 결과가 만료됨)·`NEXT_MISMATCH`(처음과 다른 조건의 값)를 쓴다. 값의 모양이 틀린 것과 `--sort 합계` 와의 조합은 `reason` 이 없다.
 - 봇 차단(스카이스캐너 403 캡차)은 새 코드를 만들지 않고 `RATE_LIMITED` (`reason: blocked`)로 낸다. 할 일이 429 와 같기
   때문이다 (기다리거나 다른 소스). 소스 client 의 응답 훅이 차단을 알아보고 쿨다운을 걸어, 쿨다운 동안은 요청을 보내지 않는다.
 - `ROUTE_NOT_SUPPORTED` 는 소스가 그 노선을 다루지 않을 때다 (네이버의 국내선 다구간, 국내·국제가 섞인 노선). hint 로 다룰 수 있는 다른 소스를 알린다.
@@ -88,23 +117,22 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
   ([매일 API 감시](README.md#매일-api-감시)).
 - 첫 화면 시간 초과·프록시·인증서·막힘·다른 출처·Chromium 문제는 다시 해도 같아 재시도하지 않는다. 첫 화면 5xx 와 연결 오류는 소스의 재시도 술어대로 재시도한다 (스카이스캐너가 재시도하지 않는 500 은 API 응답 500 뿐이고 첫 화면 문서 5xx 는 다른 5xx 처럼 재시도한다. 요청 제한을 끈 429 도 그 술어를 따른다)
   ([재시도](provider-conventions.md#요청-메서드)).
-- `baenggipyo install-browser` 는 결과를 JSON 하나로 stdout 에 쓴다: `browser`(`chromium`)·`version`·`executable`(실행 파일 경로). 내려받기 진행은 stderr 가
+- `baenggipyo install-browser` 는 결과를 [결과 틀](#결과-틀)로 stdout 에 쓴다: `result` 에 `browser`(`chromium`)·`version`·`executable`(실행 파일 경로). 내려받기 진행은 stderr 가
   터미널이거나 `--verbose` 일 때만 stderr 에 나가고, 에이전트처럼 stderr 를 읽을 때는 에러 JSON 만 간다.
 
 ## 항공권 출력
 
-- 모호한 공항 안내, 검색이 끝나기 전에 멈춘 안내, 조건에 맞는 항공권이 `limit` 보다 많아 일부만 돌려준다는 안내는 `emit(..., notes=...)` 로
-  결과 맨 앞 `notes` 에 붙이고, 없으면 키를 뺀다.
+- 검색이 끝나기 전에 멈춘 안내, 조건에 맞는 항공권이 `limit` 보다 많아 일부만 돌려준다는 안내는 결과 모델의 `notes` 나
+  `emit(..., notes=...)` 로 맨 위 `notes` 에 붙인다. 없으면 `[]` 다 ([결과 틀](#결과-틀)).
 - "가격은 조회 시점 기준, 예약은 원 사이트에서" 처럼 늘 같은 안내는 결과에 붙이지 않고 최상위 `--help` 와 `docs/llm.md` 에 둔다. 0.3 까지는
   모든 항공권·가격 결과 맨 앞에 `notice` 키로 붙였는데, 결과마다 같은 82자가 에이전트 대화에 쌓여 0.4.0 에서 뺐다.
 - 예외는 가격의 뜻을 알리는 안내 하나다. `calendar`·`explore`(스카이스캐너 `deals` 도) 가격은 실시간이 아닌 추정가라 결과마다 짧게 하나만 붙인다 (각 소스
   `ESTIMATE_NOTE`, 스카이스캐너 `explore` 는 날짜가 없다는 것까지 한 문장). 가이드를 읽지 않은 에이전트가 추정가를 실제 가격처럼 말하면
   사용자가 잘못 안다. 출력 모양으로 드러나는 것(`null` 인 필드)이나 잘못 쓰면 에러·hint 로 바로 알리는 것(`sky_code` 를 검색에 넣기)은
   안내로 되풀이하지 않는다.
-- 또 하나의 예외는 가격을 읽는 법이 다른 모양의 안내다. 네이버 국내선 왕복은 `itineraries` 대신 `legs[]` 에서 편을 하나씩 고르고 가격도 편마다
+- 또 하나의 예외는 가격을 읽는 법이 다른 모양의 안내다. 네이버 국내선 왕복은 `items` 대신 `legs[]` 에서 편을 하나씩 고르고 가격도 편마다
   따로라, 검색 결과만 보고 한 편 가격을 왕복 가격처럼 말하기 쉬워 결과마다 안내한다. `flight` 에 한 편 `id` 만 넣는 실수는 `INVALID_ARGUMENT`
   가 잡아 주지만 그 전에 사용자에게 말한 가격은 잡지 못한다.
-- 리스트를 그대로 내보내는데 `notes` 가 있으면 `{"items": [...]}` 로 감싼다.
 - 같은 명령의 결과 모양은 하나로 둔다. 모양이 둘이면 읽는 쪽이 어느 모양인지 먼저 따져야 하고, 따지지 않으면 읽다 깨진다. 뜻이 달라 모양을
   나눌 수밖에 없을 때만 예외로 두고 그 까닭은 소스 개발 가이드에 적는다 (지금은 [네이버 국내선 왕복](providers/naver.md#국내선-flightdomesticsearchflights) 하나).
 
@@ -161,16 +189,16 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
 
 | 모델 | 쓰는 명령 | 필드 | 키를 빼는 경우 |
 | --- | --- | --- | --- |
-| `Airport` | `search airports` | `code`, `type`(`공항`·`도시`), `name`, `city`, `country`, `airports`, `domestic`, `near`, `distance_km` | 공항의 `airports`, 근처 공항이 아닌 후보의 `near`·`distance_km` (근처 공항인데 기준 장소 이름·거리를 모르면 `null`) |
+| `Airport` | `search airports` 의 `items[]` | `code`, `type`(`공항`·`도시`), `name`, `city`, `country`, `airports`, `domestic`, `near`, `distance_km` | 공항의 `airports`, 근처 공항이 아닌 후보의 `near`·`distance_km` (근처 공항인데 기준 장소 이름·거리를 모르면 `null`) |
 | `SearchLeg` | `search flights` 의 `search.legs[]` | `origin`, `destination`, `date` | — |
 | `Segment` | (여정 안) | `airline_code`, `airline`, `flight_number`, `operating_airline_code`, `operating_airline`, `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`, `aircraft`, `amenities`, `technical_stops` | 공동운항이 아니면 `operating_*`, 갈아타지 않고 내렸다 뜨는 경유가 없으면 `technical_stops` (네이버만 채운다), 소스가 기내 정보를 주지 않으면 `amenities` (스카이스캐너 `flight` 만 채운다. 그 구간에 값이 없으면 `null`) |
 | `SegmentAmenities` | `Segment.amenities` (스카이스캐너 `flight`) | `seat_layout`, `seat_pitch`, `meals`, `wifi`, `entertainment`, `power` | — (소스가 준 문구 그대로. `meals`·`wifi`·`entertainment`·`power` 는 소스가 유료·포함으로 알릴 때만 문구가 있고 그 밖에는 `null`) |
 | `TechnicalStop` | `Segment.technical_stops[]` | `airport`, `duration_minutes` | — (모르면 `null`) |
 | `Journey` | (항공권 안) | `departure_airport`, `arrival_airport`, `departure_at`, `arrival_at`, `duration_minutes`(경유 대기 포함), `stops`, `stopover_airports`, `segments` | — (네이버는 `stops`·`stopover_airports` 에 갈아타지 않고 내렸다 뜨는 경유도 넣는다. 구간의 `technical_stops` 와 같은 값이다. 스카이스캐너는 서버가 준 경유 횟수와 구간 도착 공항 그대로다) |
-| `Itinerary` | `search flights` | `source`, `id`, `url`, `trip_type`, `cabin`, `journeys`, `total_price_krw`, `price_per_adult_krw`, `seller_count`, `cheapest_seller`, `baggage_included` | — |
+| `Itinerary` | `search flights` 의 `items[]` | `source`, `id`, `url`, `trip_type`, `cabin`, `journeys`, `total_price_krw`, `price_per_adult_krw`, `seller_count`, `cheapest_seller`, `baggage_included` | — |
 | `Offer` | `flight` 의 `offers[]` | `seller`, `seller_type`, `total_price_krw`, `price_per_adult_krw`, `fare_name`, `baggage_included`, `url` | `--offer-urls` 로 링크를 뺀 운임의 `url` |
-| `CalendarDay` | `calendar` 의 `days[]`·`cheapest_days[]` | `date`, `return_date`, `min_price_per_adult_krw`, `airline_codes`, `stops`, `price_level` | 편도의 `return_date`. 소스가 채울 때만 `airline_codes`·`stops`(네이버)·`price_level`(`낮음`·`보통`·`높음`, 스카이스캐너) 키가 있다 (다른 소스는 채우지 않아 키가 없다. 소스가 값을 비워 주면 `null`) |
-| `Destination` | `explore` 의 `destinations[]` | `code`, `city`, `country`, `country_code`, `min_price_per_adult_krw`, `direct`, `departure_date`, `return_date`, `stops`, `origin_airport`, `airline_codes`, `duration_minutes` | 편도의 `return_date`. 소스가 채울 때만 `stops`·`origin_airport`·`airline_codes`·`duration_minutes` 키가 있다 (네이버. 스카이스캐너는 채우지 않아 키가 없다) |
+| `CalendarDay` | `calendar` 의 `items[]`·`cheapest_days[]` | `date`, `return_date`, `min_price_per_adult_krw`, `airline_codes`, `stops`, `price_level` | 편도의 `return_date`. 소스가 채울 때만 `airline_codes`·`stops`(네이버)·`price_level`(`낮음`·`보통`·`높음`, 스카이스캐너) 키가 있다 (다른 소스는 채우지 않아 키가 없다. 소스가 값을 비워 주면 `null`) |
+| `Destination` | `explore` 의 `items[]` | `code`, `city`, `country`, `country_code`, `min_price_per_adult_krw`, `direct`, `departure_date`, `return_date`, `stops`, `origin_airport`, `airline_codes`, `duration_minutes` | 편도의 `return_date`. 소스가 채울 때만 `stops`·`origin_airport`·`airline_codes`·`duration_minutes` 키가 있다 (네이버. 스카이스캐너는 채우지 않아 키가 없다) |
 
 - **대표 가격**(`total_price_krw`, `price_per_adult_krw`)은 결제수단 조건이 없는 운임의 최저가다. 특정 카드·결제수단으로만 받는 가격은 대표 가격으로
   쓰지 않고 소스 필드로 따로 준다 (2026-10-11 결정, 네이버). 예외: 스카이스캐너 `flight` 는 웹 상세 화면 맨 윗줄(원래 판매처 첫 운임)이라, 공동운항편을
@@ -186,10 +214,10 @@ baenggipyo 는 LLM 에이전트가 셸로 호출하는 도구라, CLI 의 출력
     으로 확인하게 한다 (2026-11-06, 이 안내가 없으면 에이전트가 "1인인지 총액인지 모른다" 며 금액을 말하지 못했다).
 - `seller_count` 는 판매처 수다. 판매처 여러 곳에서 따로 예약하는 조합은 하나로 센다. 0.3 까지 이름이 `offer_count` 라 `offers` 줄 수·운임 수와
   섞어 읽혔다 (네이버 국제선 상세는 판매처 21곳에 운임 114개). 운임 수가 다르면 `notes` 에 둘을 함께 쓴다.
-- 달력 결과는 `days`(네이버 `--depart` 는 오는 날 순, `--anytime` 은 싼 순, 그 밖에는 날짜 순) 위에 `cheapest_days`(싼 순 3일, 같은 값이면 이른 날 먼저. `core.flight.cheapest_days`)를 준다. 에이전트가 수십 개 값에서
+- 달력 결과는 `items`(네이버 `--depart` 는 오는 날 순, `--anytime` 은 싼 순, 그 밖에는 날짜 순) 위에 `cheapest_days`(싼 순 3일, 같은 값이면 이른 날 먼저. `core.flight.cheapest_days`)를 준다. 에이전트가 수십 개 값에서
   최저가를 직접 고르다 틀리기 쉽다. `CalendarDay` 에 날마다의 `direct` 는 두지 않고, 네이버는 `--direct` 로 찾았는지를
-  결과 맨 위 `direct` 로 한 번 낸다. 네이버는 날마다 `stops`·`airline_codes` 를 주고 스카이스캐너는 주지 않는다 (스카이스캐너는 날마다 `price_level` 을 주고 네이버는 주지 않는다).
-- 명령 결과를 감싸는 모델(`SkyscannerFlightSearchResult` 등)은 각 service 기능 폴더의 `models` 에 있고(여러 기능이 같이 쓰면 `service/common/models.py`), `notes` 는 `Field(exclude=True)` 로 두어 `emit(..., notes=...)` 로 낸다.
+  결과(`result`)의 `direct` 로 한 번 낸다. 네이버는 날마다 `stops`·`airline_codes` 를 주고 스카이스캐너는 주지 않는다 (스카이스캐너는 날마다 `price_level` 을 주고 네이버는 주지 않는다).
+- 명령 결과를 감싸는 모델(`SkyscannerFlightSearchResult` 등)은 각 service 기능 폴더의 `models` 에 있고(여러 기능이 같이 쓰면 `service/common/models.py`), 목록 결과는 `PageFields`, 그 밖은 `Result` 를 이어 `notes` 를 `Result` 에서 받는다 ([결과 틀](#결과-틀)).
   두 소스가 똑같은 모양으로 내는 `search airports` 결과(`AirportSearchResult`)와 `search flights` 의 `search`(`SearchSummary`)는 `core/flight.py` 에 하나만
   두고, 소스에만 있는 필드는 서브클래스로 붙인다 (스카이스캐너 `search.total_count`·`search.sort`·`search.min_prices_by_stops`(응답에 없거나 검색이 덜 끝났으면 `null`)는 늘, `--child-age` 를 준 검색에만 `search.child_ages`, 주변 공항을 켠 쪽에만 `search.nearby_origin`·`search.nearby_destination`,
   그 조건을 준 검색에만 `search.stop_counts`·`search.max_duration_minutes`·`search.alliances`·`search.excluded_layovers`).
@@ -229,7 +257,7 @@ baenggipyo 는 **찾기까지만** 한다. 예약을 대신하게 되는 정보�
 - 소스가 폴링이 끝난 결과를 한 번에 주면 정렬한 뒤 앞에서 `--limit` 개를 자른다. 정렬은 소스가 준 순서를 쓰고,
   다시 정렬할 때는 그 기준을 소스 사용자 문서(`docs/<source>.md`)에 적는다. 늘 다시 세우는 소스(스카이스캐너)는 결과마다 같은 안내가 되므로
   `notes` 로 알리지 않는다 ([항공권 출력](#항공권-출력)의 늘 같은 안내).
-- `returned`는 실제 반환 수이며 요청한 `limit`과 같다는 보장이 없다. 전체 결과 수·폴링 미완료·제외 사유는 `notes`로 설명한다.
+- `returned`는 실제 반환 수이며 요청한 `limit`과 같다는 보장이 없다. 전체 결과 수는 `total`·`has_more`, 폴링 미완료·제외 사유는 `notes`로 설명한다.
 
 조회 방식별 예산과 한 소스에만 있는 예외는 그 소스의 provider 가이드(`docs/development/providers/`)에, 명령별 기본값·최대값은
 사용자 문서의 해당 명령 절에 적는다. 상한을 올리면 요청 수가 늘 수 있으므로 요청 제한 정책과 함께 검토한다.

@@ -5,6 +5,7 @@ from baenggipyo.core.errors import (
     FareUnavailableError,
     fare_missing_error,
 )
+from baenggipyo.core.notes import in_parens, limit_max_hint, note
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.api.models.request.common import (
@@ -181,10 +182,11 @@ def get_flight(
     # 전체로 정한 가격은 그 값에 살 수 있는지 모른다
     general, prices = price_fields(shown_fares, status, conditions)
     if unbookable:
-        notes.append(
+        notes.append(note(
+            '제외',
             f'예약 링크나 승객 유형(소아·유아) 운임이 응답에 없는 판매처 운임 {unbookable}개는 판매처 조회에 넘기지 못해 뺐습니다'
-            + (' (남은 운임이 없어 offers 가 비었습니다)' if not offers else '')
-        )
+            + (' (남은 운임이 없어 offers 가 비었습니다)' if not offers else ''),
+        ))
     if ad_sellers:
         notes.append(
             f'판매처 {ad_sellers}곳의 운임은 웹이 광고 칸에 보여 주는 실시간이 아닌 가격이라 ad: true 로 표시했습니다 (그 값에 살 수 있는지 모릅니다). '
@@ -204,9 +206,11 @@ def get_flight(
             prices['baggage_included'] = row.baggage_included
     if len(offers) > offer_limit:
         # 판매처 수와 운임 수를 함께 쓴다. 운임 수만 쓰면 seller_count 와 다른 수(판매처 23곳, 운임 133개)라 둘을 섞어 말하기 쉽다
-        notes.append(
-            f'판매처 {len(sellers)}곳의 운임 {len(offers)}개 중 {offer_limit}개만 보여 줍니다 (네이버 순서, 대표 가격 운임과 가장 싼 운임은 늘 포함, --limit 최대 {MAX_OFFER_LIMIT})'
-        )
+        notes.append(note(
+            '일부',
+            f'판매처 {len(sellers)}곳의 운임 {len(offers)}개 중 {offer_limit}개만 보여 줍니다'
+            f'{in_parens("네이버 순서, 대표 가격 운임과 가장 싼 운임은 늘 포함", limit_max_hint(offer_limit, MAX_OFFER_LIMIT))}',
+        ))
     # 리뷰 오탐 (2026-11-28): core url_omitted_notes 의 '앞의 운임' 문구와 다른 것은 의도다. 이 소스는 offers 를 네이버 순서로 내고 링크는 가장 싼 운임(조건 없는 운임 먼저)부터 붙인다 (_shown_offers)
     if url_limit and any(offer.url_omitted for offer in shown):
         # 뺀 링크는 키가 없어 출력 규약대로 읽으면 '해당 없음' 이다. 알리지 않으면 나머지 판매처엔 예약 링크가 없다고 여기기 쉽다

@@ -8,6 +8,7 @@ from baenggipyo.core.flight import (
     shown_offers,
     url_omitted_notes,
 )
+from baenggipyo.core.notes import in_parens, limit_max_hint, note
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
 from baenggipyo.providers.skyscanner.service.common.models import (
     SkyscannerLeg,
@@ -151,7 +152,7 @@ def get_flight(
     if not sonar_completed:
         notes.append(sonar_stopped_note(sonar_stopped))
     if unpriced:
-        notes.append(f'가격을 읽을 수 없거나 가격 없음으로 온 판매처 운임 {unpriced}개는 뺐습니다')
+        notes.append(note('제외', f'가격을 읽을 수 없거나 가격 없음으로 온 판매처 운임 {unpriced}개는 뺐습니다'))
     if pending:
         # 리뷰 오탐 (2026-11-29): 어느 운임이 갱신 중인지 `offers[]` 에 표시하지 않는 것은 결함이 아니다. 안내는 sonar `updateStatus` 대로 센 사실이고,
         # 운임마다 표시를 더하는 것은 출력 계약을 넓히는 일이라 따로 정한다
@@ -162,9 +163,9 @@ def get_flight(
     seller_count = len({key for _, _, key in groups if key is not None}) + sum(1 for _, _, key in groups if key is None)
     if len(fares) > offer_limit:
         if seller_count == len(fares):
-            notes.append(f'판매처 운임 {len(fares)}개 중 앞의 {offer_limit}개만 보여 줍니다 (--limit 최대 {MAX_OFFER_LIMIT})')
+            notes.append(note('일부', f'판매처 운임 {len(fares)}개 중 앞의 {offer_limit}개만 보여 줍니다{in_parens(limit_max_hint(offer_limit, MAX_OFFER_LIMIT))}'))
         else:
-            notes.append(f'판매처 {seller_count}곳의 운임 {len(fares)}개 중 앞의 {offer_limit}개만 보여 줍니다 (--limit 최대 {MAX_OFFER_LIMIT})')
+            notes.append(note('일부', f'판매처 {seller_count}곳의 운임 {len(fares)}개 중 앞의 {offer_limit}개만 보여 줍니다{in_parens(limit_max_hint(offer_limit, MAX_OFFER_LIMIT))}'))
     elif seller_count != len(fares):
         notes.append(f'판매처 {seller_count}곳이 운임 {len(fares)}개를 줍니다 (seller_count 는 판매처 수, offers 는 운임마다 따로)')
     notes.extend(url_omitted_notes(shown, url_limit))

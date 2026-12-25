@@ -159,7 +159,7 @@ baenggipyo install-browser
 ```
 
 - 수백 MB 를 받는다. 이미 받았으면 다시 받지 않고, Chromium 이 뜨는지 한 번 확인만 한다
-- 끝나면 `{"browser", "version", "executable"}` JSON 이 나온다. `executable` 이 받은 Chromium 의 위치다
+- 끝나면 `{"notes": [], "result": {"browser", "version", "executable"}}` JSON 이 나온다. `result.executable` 이 받은 Chromium 의 위치다
 - **baenggipyo 를 업데이트한 뒤에도 한 번 실행한다.** 새 버전이 다른 Chromium 을 요구할 수 있다
 - Linux 는 Chromium 이 쓰는 시스템 라이브러리가 없으면 `BROWSER_UNAVAILABLE` 이 나온다. 에러의 `hint` 에 있는 명령(`sudo <baenggipyo 의 Python 경로> -m patchright install-deps chromium`, 관리자 권한)을 실행한 뒤 `baenggipyo install-browser` 로 다시 확인한다
 - 받다가 실패하면 `BROWSER_INSTALL_FAILED` 다. 에러의 `output`·`hint` 에 원인(네트워크·권한)이 있다 ([공통 사용 규칙의 에러 대응](common.md#에러-대응))
@@ -214,4 +214,4 @@ GitHub 주소로 설치했다면 uv·pipx 의 `upgrade` 는 그 주소에서 그
 | macOS·Linux | `~/.cache/baenggipyo` (`XDG_CACHE_HOME` 을 절대 경로로 설정했으면 `$XDG_CACHE_HOME/baenggipyo`) | `rm -rf ~/.cache/baenggipyo` |
 | Windows | `C:\Users\<이름>\.cache\baenggipyo` | `Remove-Item -Recurse -Force $HOME\.cache\baenggipyo` |
 
-`baenggipyo install-browser` 가 받은 Chromium 도 baenggipyo 를 지워도 남는다. 위치는 `install-browser` 출력의 `executable` 이 가리키는 `ms-playwright` 폴더 안의 `chromium-<번호>` 폴더다 (기본은 macOS `~/Library/Caches/ms-playwright`, Linux `~/.cache/ms-playwright`, Windows `C:\Users\<이름>\AppData\Local\ms-playwright`). 그 폴더에는 다른 도구가 받은 브라우저도 있을 수 있으니 `chromium-<번호>` 폴더만 지운다.
+`baenggipyo install-browser` 가 받은 Chromium 도 baenggipyo 를 지워도 남는다. 위치는 `install-browser` 출력의 `result.executable` 이 가리키는 `ms-playwright` 폴더 안의 `chromium-<번호>` 폴더다 (기본은 macOS `~/Library/Caches/ms-playwright`, Linux `~/.cache/ms-playwright`, Windows `C:\Users\<이름>\AppData\Local\ms-playwright`). 그 폴더에는 다른 도구가 받은 브라우저도 있을 수 있으니 `chromium-<번호>` 폴더만 지운다.

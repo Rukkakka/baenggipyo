@@ -7,6 +7,7 @@ from baenggipyo.core.flight import (
     SearchLeg,
     SearchSummary,
 )
+from baenggipyo.core.notes import in_parens, limit_max_hint, note
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.api.models.response.flight.common import (
@@ -25,8 +26,17 @@ from baenggipyo.providers.naver.service.common.models import (
     NaverLeg,
 )
 from baenggipyo.providers.naver.service.common.search import (
+    check_next_sort,
     incomplete_note,
+    next_batch_hint,
+    next_expired_error,
+    next_last_note,
+    next_retry_hint,
+    next_token,
+    next_version_missing_error,
     price_sort_key,
+    read_next,
+    total_sort_widen_hint,
     trip_type_of,
 )
 from baenggipyo.providers.naver.service.common.sellers import (
@@ -112,13 +122,18 @@ def search_flights(
     sort: NaverFlightSort = '가격',
     limit: int = DEFAULT_LIMIT,
     descending: bool = False,
+    next_page: str | None = None,
 ) -> NaverFlightSearchResult[NaverItinerary]:
     """편도·왕복·다구간 항공권을 찾는다 (판매처 이름 1회 + 검색 SSE 1회, 10~20초).
 
     서버가 건 조건(직항·경유 횟수·좌석·항공사·소요시간·가격대)은 다시 거르지 않는다. `descending` 이면 서버 정렬을 내림차순으로 세운다 (합계 순은 안 된다). 대표 가격은 모든 결제수단 운임(A01) 최저가다. 가격순은 서버가 세운
     순서 그대로다 (`conditions.card_benefit` 이 꺼져 있으면 웹 카드혜택 끔과 같고 웹 기본은 켬이다). 합계 순만 `limit` 의 `PRICE_SORT_FETCH_FACTOR` 배를
-    받아 모든 승객 합계로 다시 세운 뒤 자른다.
+    받아(최대 `MAX_LIMIT`) 모든 승객 합계로 다시 세운 뒤 자른다.
+
+    `next_page` 는 앞 검색 결과의 `next` 값이다. 주면 같은 검색의 서버 캐시 목록을 그 다음 자리부터 받는다 (합계 순과는 함께 못 쓴다).
     """
+    # 요청 전에 막는다 (CLI 도 같은 검사를 하지만 서비스를 바로 부르는 쪽도 막는다)
+    check_next_sort(sort, next_page)
     if sort == '합계' and descending:
         raise BaenggipyoError(
             code='INVALID_ARGUMENT',
@@ -126,16 +141,32 @@ def search_flights(
             hint='--desc 를 빼거나 --sort 가격 --desc 를 쓰세요',
         )
     conditions = conditions or NaverFlightConditions()
+    page = read_next(next_page, 'i', legs, conditions, sort, descending) if next_page is not None else None
+    skip = page.skip if page else 0
     # 성인만이고 카드혜택 끔이면 서버 가격순(할인 반영 성인 1인)이 합계 순서와 같아 더 받지 않는다 (2026-11-27 실측, 개발 가이드 정렬 항목)
     total_resort = sort == '합계' and bool(conditions.children or conditions.infants or conditions.card_benefit)
-    fetch_limit = limit * PRICE_SORT_FETCH_FACTOR if total_resort else limit
+    fetch_limit = min(limit * PRICE_SORT_FETCH_FACTOR, MAX_LIMIT) if total_resort else limit
     # 공항·도시 코드는 자동완성 응답 값이라 검증 실패는 입력 오류가 아니다 (flight 는 ID 에서 만들어 입력 오류가 맞으니 감싸지 않는다)
     with built_from_response('네이버 항공권 검색'):
-        payload = search_payload(legs, conditions, sort=sort, limit=fetch_limit, initial=True, descending=descending)
+        payload = search_payload(
+            legs, conditions, sort=sort, limit=fetch_limit, initial=page is None, version=page.version if page else None,
+            skip=skip, descending=descending,
+        )
     partners = partner_names(client)
     event = client.run_request_flight_international_search_flights(payload)
+    if page and event.is_expired is not True and (event.status is None or event.status.version is None):
+        # 국제선은 만료를 __v 로만 가린다 (아래). __v 가 없으면 만료인지도, 처음 묶음과 같은 목록인지도 몰라 결과를 내지 않는다. 만료가 아니라
+        # 응답 형식이 바뀐 것이라 PARSE_ERROR 다 (실측에서는 이어 받은 응답에 늘 __v 가 왔다, 리뷰 수정 2026-12-20)
+        raise next_version_missing_error()
+    if page and (event.is_expired is True or event.status is None or event.status.version != page.version):
+        # 만료된 version 으로 이어 받으면 에러도 isExpired 도 없이 새 검색이 돌아 응답 status.__v 가 보낸 version 과 다르게 오고 순서가 처음 묶음과 맞지
+        # 않는다 (v1 을 보냈는데 v3, 2026-12-19 실측). 그 응답은 쓰지 않는다
+        raise next_expired_error()
     status = event.status or NaverSearchStatusModel()
     notes = _search_note(event.status)
+    incomplete = bool(notes)
+    # 완료 표시가 없으면(null) 끊겼는지 몰라 안내는 없지만, 다 받았다고도 단정하지 않는다 (total·has_more 를 null 로, 리뷰 수정 2026-12-19)
+    end_unknown = status.is_completed is None
     itineraries = {itinerary.itinerary_id: itinerary for itinerary in event.itineraries}
     results: list[NaverItinerary] = []
     for mapping in event.fare_mappings:
@@ -152,13 +183,19 @@ def search_flights(
         }))
     missing = len(event.fare_mappings) - len(results)
     if missing:
-        notes.append(f'여정 정보가 응답에 없는 항공권 {missing}개는 뺐습니다')
+        notes.append(note('제외', f'여정 정보가 응답에 없는 항공권 {missing}개는 뺐습니다'))
     # 받은 범위 밖에 더 있을 수 있는지(reached)와 limit 에 잘려 못 보여 주는지(cut)는 다른 사실이다
     reached = len(event.fare_mappings) >= fetch_limit
-    cut = len(results) > limit
+    found = len(results)
+    cut = found > limit
+    # 받은 수가 limit 에 찼고 서버 검색이 끝났으면 같은 version 의 다음 자리부터 이어 받을 수 있다. 합계 순은 받은 묶음 안에서 다시 세워 이어 받으면 빠지거나 겹쳐 막는다
+    next_value = (
+        next_token('i', status.version, skip + limit, legs, conditions, sort, descending)
+        if reached and status.is_completed is True and sort != '합계' and status.version is not None else None
+    )
     unknown_total = sort == '합계' and bool(results) and all(itinerary.total_price_krw is None for itinerary in results)
     if sort == '합계':
-        # 합계를 모르는 항공권(대표 가격 없음, 승객 유형 운임 빠짐)은 뒤로. 같은 값이면 서버 순서를 지킨다. 받은 묶음(limit 의 3배, 많아야 150개)을
+        # 합계를 모르는 항공권(대표 가격 없음, 승객 유형 운임 빠짐)은 뒤로. 같은 값이면 서버 순서를 지킨다. 받은 묶음(limit 의 3배, 많아야 200개(`MAX_LIMIT`))을
         # 모두 출력 모델로 바꾼 뒤 세운다 (150개 5.9ms, 2026-10-23)
         results.sort(key=lambda itinerary: price_sort_key(itinerary.total_price_krw))
     results = results[:limit]
@@ -195,20 +232,42 @@ def search_flights(
         # 대표 가격이 없거나 승객 유형 운임이 빠진 항공권은 합계를 몰라 맨 뒤로 간다. 알리지 않으면 비싼 항공권으로 읽힌다
         notes.append(f'합계를 모르는 항공권 {unknown}개(total_price_krw 가 null)는 합계 순 맨 뒤에 두었습니다')
     if total_resort and reached and not unknown_total:
-        notes.append(
-            f'합계 순은 네이버 가격순 앞의 {fetch_limit}개 안에서 세웠습니다. 그 밖에 합계가 더 싼 항공권이 있을 수 있습니다 (--limit 최대 {MAX_LIMIT})'
-        )
-    elif reached or cut:
-        notes.append(f'조건에 맞는 항공권이 더 있을 수 있습니다. 정렬 순서 앞의 {limit}개만 보여 줍니다 (--limit 최대 {MAX_LIMIT})')
+        notes.append(note(
+            '일부',
+            f'합계 순은 네이버 가격순 앞의 {fetch_limit}개 안에서 세웠습니다. 그 밖에 합계가 더 싼 항공권이 있을 수 있습니다'
+            + total_sort_widen_hint(fetch_limit, '개'),
+        ))
+    elif next_value is not None:
+        notes.append(note(
+            '일부',
+            f'조건에 맞는 항공권이 더 있을 수 있습니다. 정렬 순서 {skip + 1}~{skip + limit}번째를 보여 줍니다. '
+            + next_batch_hint(next_value, limit),
+        ))
+    elif page is None:
+        if reached or cut:
+            notes.append(note('일부', f'조건에 맞는 항공권이 더 있을 수 있습니다. 정렬 순서 앞의 {limit}개만 보여 줍니다{in_parens(limit_max_hint(limit, MAX_LIMIT))}'))
+    elif reached:
+        # 실측으로는 일어나지 않았다 (이어 받은 응답에도 완료 표시와 version 이 온다). 값을 못 만든 원인은 일시적인 것(검색이 덜 끝남·완료 표시 없음)으로 보고
+        # 같은 --next 값으로 다시 부르게 한다 (이어 받기에서는 version 이 늘 있어 그 밖의 원인은 없다). 처음부터 다시 찾으라고 하면 이어 받은 묶음이
+        # 201번째를 넘을 때 --limit 상한 때문에 그 자리에 닿지 못한다 (리뷰 수정 2026-12-19)
+        notes.append(note(
+            '일부',
+            f'앞 검색에 이어 정렬 순서 {skip + 1}~{skip + limit}번째를 보여 줍니다. 더 있을 수 있지만 이어 받을 값을 만들지 못했습니다. '
+            + next_retry_hint(),
+        ))
+    elif not incomplete and not end_unknown:
+        # 완료 표시가 없으면(has_more 가 null) 마지막이라고 단정하지 않는다
+        notes.append(next_last_note(skip, has_items=bool(results), noun='항공권', ordinal='번째'))
     open_jaw = sum(1 for itinerary in results if _returns_to_other_airport(itinerary))
     if open_jaw:
         # 서버에는 isSameDepArrAirport 를 보내지 않아 서버 기본(false)대로 갈 때 내린 공항과 다른 공항에서 돌아오는 항공권도 온다. 웹은 기본으로 뺀다
-        notes.append(
+        notes.append(note(
+            '범위',
             f'갈 때 내린 공항과 다른 공항에서 돌아오거나 다른 공항으로 돌아오는 항공권 {open_jaw}개가 섞여 있습니다 (네이버 웹은 기본으로 빼고 보여 줍니다). '
-            'journeys 의 공항 코드를 확인하세요'
-        )
-    if not results:
-        # 빈 목록만 오면 왜 없는지 몰라 헤맨다. 이유는 응답으로 가릴 수 없다: 2026-11-05 인천↔호놀룰루 2027-02 --airline OZ 는 비즈니스석이 세 번
+            'journeys 의 공항 코드를 확인하세요',
+        ))
+    if not results and page is None:
+        # 이어 받기 묶음은 앞 묶음에 결과가 있었으니 내지 않는다. 빈 목록만 오면 왜 없는지 몰라 헤맨다. 이유는 응답으로 가릴 수 없다: 2026-11-05 인천↔호놀룰루 2027-02 --airline OZ 는 비즈니스석이 세 번
         # 모두 0건, 일반석은 처음 0건(검색 완료로 옴)이다가 25분 뒤 두 번 모두 판매처 1곳의 3건이었다
         notes.append(NO_RESULT_NOTE)
     summary = SearchSummary(
@@ -222,4 +281,12 @@ def search_flights(
         url=results_url(legs, adults=conditions.adults, children=conditions.children, infants=conditions.infants,
                         cabin=conditions.cabin, direct=conditions.direct),
     )
-    return NaverFlightSearchResult[NaverItinerary](search=summary, returned=len(results), itineraries=results, notes=notes)
+    return NaverFlightSearchResult[NaverItinerary](
+        search=summary,
+        total=None if page or reached or incomplete or end_unknown else found,
+        limit=limit,
+        has_more=True if reached or cut or incomplete else None if end_unknown else False,
+        next=next_value,
+        items=results,
+        notes=notes,
+    )

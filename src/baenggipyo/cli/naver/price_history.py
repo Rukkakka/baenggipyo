@@ -71,4 +71,4 @@ def price_history_command(
                 hint='국내선은 calendar 로 날짜별 최저가를 보세요',
             )
         result = get_price_history(client, legs, cabin=cabin_value, direct=direct)
-        emit(result, pretty, notes=result.notes)
+        emit(result, pretty)

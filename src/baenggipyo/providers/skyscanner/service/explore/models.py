@@ -1,7 +1,6 @@
 """스카이스캐너 어디든지 결과 모델 (`explore`)."""
 
 from pydantic import (
-    BaseModel,
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
@@ -11,6 +10,9 @@ from pydantic import (
 from baenggipyo.core.flight import (
     Destination,
     TripType,
+)
+from baenggipyo.core.result import (
+    PageFields,
 )
 from baenggipyo.providers.skyscanner.service.explore.constants import (
     SkyscannerContinent,
@@ -43,7 +45,7 @@ class SkyscannerDestination(Destination):
     ] = None
 
 
-class SkyscannerExploreResult(BaseModel):
+class SkyscannerExploreResult(PageFields):
     """`explore` 결과."""
 
     model_config = ConfigDict(
@@ -74,18 +76,10 @@ class SkyscannerExploreResult(BaseModel):
         int | None,
         Field(description='고른 가격 상한 (원, 성인 1인 지표 가격. --round-trip 이면 왕복 합계, --direct 면 직항 지표 가격에 건다). 준 검색에만 키가 있다')
     ] = None
-    returned: Annotated[
-        int,
-        Field(description='돌려준 목적지 수')
-    ]
-    destinations: Annotated[
+    items: Annotated[
         list[SkyscannerDestination],
         Field(description='목적지 (싼 순, 가격을 모르는 도시는 맨 뒤)')
     ]
-    notes: Annotated[
-        list[str],
-        Field(exclude=True, description='결과 안내')
-    ] = []
 
     @model_serializer(mode='wrap')
     def drop_unused(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:

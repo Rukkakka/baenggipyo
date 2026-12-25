@@ -1,13 +1,16 @@
 """국내선 검색 결과 모델: 방향별 결과, 왕복·편도 결과 (`search flights` 의 국내선)."""
 
 from pydantic import (
-    BaseModel,
     ConfigDict,
     Field,
 )
 
 from baenggipyo.core.flight import (
     SearchSummary,
+)
+from baenggipyo.core.result import (
+    PageFields,
+    Result,
 )
 from baenggipyo.providers.naver.service.common.models import (
     NaverFlightSearchResult,
@@ -22,7 +25,7 @@ from typing import (
 )
 
 
-class NaverDomesticLegResult(BaseModel):
+class NaverDomesticLegResult(PageFields):
     """방향 하나(가는 편 또는 오는 편)의 편 목록."""
 
     model_config = ConfigDict(
@@ -45,17 +48,13 @@ class NaverDomesticLegResult(BaseModel):
         str,
         Field(description='출발 날짜')
     ]
-    returned: Annotated[
-        int,
-        Field(description='돌려준 편 수')
-    ]
-    itineraries: Annotated[
+    items: Annotated[
         list[NaverDomesticItinerary],
         Field(description='편 (정렬 순서대로)')
     ]
 
 
-class NaverDomesticRoundTripResult(BaseModel):
+class NaverDomesticRoundTripResult(Result):
     """국내선 왕복 `search flights` 결과."""
 
     model_config = ConfigDict(
@@ -70,10 +69,6 @@ class NaverDomesticRoundTripResult(BaseModel):
         list[NaverDomesticLegResult],
         Field(description='방향마다 편 목록 (가는 편·오는 편에서 하나씩 고른다)')
     ]
-    notes: Annotated[
-        list[str],
-        Field(exclude=True, description='결과 안내')
-    ] = []
 
 
 class NaverDomesticOneWayResult(NaverFlightSearchResult[NaverDomesticItinerary]):

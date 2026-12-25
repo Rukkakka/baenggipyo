@@ -8,6 +8,12 @@ from baenggipyo.core.flight import (
     shown_offers,
     url_omitted_notes,
 )
+from baenggipyo.core.notes import (
+    in_parens,
+    limit_max_hint,
+    note,
+    prefixed,
+)
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.api.models.request.common import (
@@ -261,7 +267,7 @@ def get_domestic_flights(
         notes.append('검색 결과가 만료돼(검색 뒤 약 15분) 같은 조건으로 다시 검색했습니다. 가격이 바뀌었을 수 있습니다')
     for (_, status, _), (_, _, direction, _, _, _) in zip(found, parsed):
         # 끊긴 캐시 조회·다시 검색에서 찾은 편은 응답한 판매처의 운임만 담겨 있다. 판매처 목록과 가격이 일부 판매처만으로 정해진다
-        notes += [f'{DIRECTION_LABELS[direction]}: {note}' for note in search_note(status, missing='더 싼 판매처 운임')]
+        notes += [prefixed(f'{DIRECTION_LABELS[direction]}: ', text) for text in search_note(status, missing='더 싼 판매처 운임')]
     flights = [flight for flight, _, _ in found]
     if len(flights) == 2 and legs[0].date == legs[1].date:
         arrive, depart = flights[0].segment.arrival.local_date_time, flights[1].segment.departure.local_date_time
@@ -355,7 +361,7 @@ def get_domestic_flights(
     hidden = {ota.ota_id for ota in [*options.ota_list, *options.combined] if is_ad_ota(ota)}
     ad_sellers = len({ota.ota_id for ota in options.ota_list if is_ad_ota(ota)})
     if any(is_ad_ota(ota) for ota in options.combined):
-        notes.append('따로 예약하는 조합에 실시간이 아닌 가격이 섞여 그 조합은 뺐습니다' + (' (남은 판매처가 없어 offers 가 비었습니다)' if not fares else ''))
+        notes.append(note('제외', '따로 예약하는 조합에 실시간이 아닌 가격이 섞여 그 조합은 뺐습니다' + (' (남은 판매처가 없어 offers 가 비었습니다)' if not fares else '')))
     # 편의 대표 가격·cheapest_seller·카드 할인도 광고 운임 없이 정한다 (국제선 get_flight 와 같다). 광고 운임이 가장 싸면 그 가격에
     # 살 수 있는지 모른다. 국내선에서 실시간이 아닌 판매처는 2026-11-01 편 6개(판매처 1~14곳)에 없어 가짜 응답으로 확인했다
     itineraries = [
@@ -367,7 +373,7 @@ def get_domestic_flights(
         for (flight, status, _), (_, _, direction, _, _, _) in zip(found, parsed)
     ]
     if len(fares) > offer_limit:
-        notes.append(f'판매처 운임 {len(fares)}개 중 앞의 {offer_limit}개만 보여 줍니다 (--limit 최대 {MAX_OFFER_LIMIT})')
+        notes.append(note('일부', f'판매처 운임 {len(fares)}개 중 앞의 {offer_limit}개만 보여 줍니다{in_parens(limit_max_hint(offer_limit, MAX_OFFER_LIMIT))}'))
     shown = shown_offers(fares, offer_limit, url_limit)
     # 광고 운임은 실시간 운임 뒤라 --limit 에 잘릴 수 있다. 잘렸는데 'ad: true 로 표시했다' 고 하면 그 줄을 찾지 못한다 (2026-11-29 리뷰)
     if any(offer.ad for offer in offers):

@@ -67,4 +67,4 @@ def explore_command(
         result = explore(
             client, origin_location.code, month=month_value, trip_days=trip_days, direct=direct, countries=countries, limit=limit,
         )
-        emit(result, pretty, notes=result.notes)
+        emit(result, pretty)
