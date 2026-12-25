@@ -47,4 +47,4 @@ def calendar_command(
     with handle_errors(SOURCE), SkyscannerClient() as client:
         origin_place, destination_place = resolve_places(client, origin, destination)
         result = get_calendar(client, origin_place, destination_place, month=month_value)
-        emit(result, pretty, notes=result.notes)
+        emit(result, pretty)

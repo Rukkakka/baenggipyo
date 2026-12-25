@@ -73,7 +73,8 @@ class SkyscannerSearchLegModel(RequestModel):
 
 
 class SkyscannerRadarOptionsModel(RequestModel):
-    """검색 옵션. 웹 검색 폼의 "주변 공항 추가" 체크박스(출발·도착 따로)다. 켠 쪽만 true 로 보내고 끈 쪽은 키를 뺀다 (웹 FlightsDayView 번들)."""
+    """검색 옵션. 웹 검색 폼의 "주변 공항 추가" 체크박스(출발·도착 따로)다. 켠 쪽만 true 로 보내고 끈 쪽은 키를 뺀다 (웹 FlightsDayView 번들).
+    어디든지는 받을 목적지 수(`maxDestinations`)도 여기에 넣는다."""
 
     include_origin_nearby_airports: Annotated[
         bool | None,
@@ -82,6 +83,10 @@ class SkyscannerRadarOptionsModel(RequestModel):
     include_destination_nearby_airports: Annotated[
         bool | None,
         Field(description='도착지 주변 공항도 함께 찾을지. 웹은 켰을 때만 true 로 보내고 끄면 키를 뺀다', alias='includeDestinationNearbyAirports')
+    ] = None
+    max_destinations: Annotated[
+        int | None,
+        Field(ge=1, description='어디든지에서 받을 목적지 수 (광고 포함 결과 수). 빼면 서버 기본 100, 웹 어디든지 화면은 110, 서버 최대 200 (2026-12-19 실측)', alias='maxDestinations')
     ] = None
 
 
@@ -106,7 +111,7 @@ class SkyscannerRadarWebUnifiedSearchV2RequestPayloadModel(RequestModel):
     ]
     options: Annotated[
         SkyscannerRadarOptionsModel | None,
-        Field(description='검색 옵션. 주변 공항을 켰을 때만 보낸다')
+        Field(description='검색 옵션. 주변 공항을 켰을 때나 어디든지(목적지 수)일 때만 보낸다')
     ] = None
     target_geo_level: Annotated[
         Literal['city'] | None,

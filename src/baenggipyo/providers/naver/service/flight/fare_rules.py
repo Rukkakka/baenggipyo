@@ -10,6 +10,7 @@ from httpx import (
 from baenggipyo.core.errors import (
     BaenggipyoError,
 )
+from baenggipyo.core.notes import note
 from baenggipyo.core.ratelimit import RateLimitedError
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.api.models.request.flight.fare_rules import (
@@ -170,9 +171,9 @@ def with_fare_rules(client: NaverClient, pairs: list[tuple[NaverOffer, NaverFare
     skipped_rows = sum(key in skipped for key in rows)
     unasked_rows = sum(key in not_asked for key in rows)
     if skipped_rows:
-        notes.append(f'판매처 운임 {skipped_rows}개의 조건(수하물·환불)을 받지 못해 fare_rules 없이 냈습니다')
+        notes.append(note('실패', f'판매처 운임 {skipped_rows}개의 조건(수하물·환불)을 받지 못해 fare_rules 없이 냈습니다'))
     if stop_cause and unasked_rows:
-        notes.append(f'{stop_cause} 판매처 운임 {unasked_rows}개의 조건(수하물·환불)은 받지 못했습니다{stop_tail}')
+        notes.append(note('실패', f'{stop_cause} 판매처 운임 {unasked_rows}개의 조건(수하물·환불)은 받지 못했습니다{stop_tail}'))
     shown: list[NaverOffer] = []
     for offer, fare in pairs:
         found = None if offer.ad or fare is None else rules.get((fare.partner_code, fare.price_transparency_url or ''))

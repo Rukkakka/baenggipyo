@@ -14,6 +14,7 @@ from baenggipyo.core.dates import (
     KST,
 )
 from baenggipyo.core.flight import (
+    AIRPORT_MAX_LIMIT,
     DEPART_HOUR_BOUNDARIES,
     CabinClass,
 )
@@ -81,7 +82,7 @@ DepartTimeOption = Annotated[
 ReturnTimeOption = Annotated[str | None, typer.Option('--return-time', help='오는 편 출발 시각대 시작시-끝시 (왕복만, 경계는 --depart-time 과 같다)')]
 AirlineOption = Annotated[list[str] | None, typer.Option('--airline', help='항공사 IATA 코드만 (예: KE,OZ). 반복하거나 쉼표로 구분')]
 AirportQueryArgument = Annotated[str, typer.Argument(help='공항·도시 이름 또는 코드 (예: 도쿄, 나리타, OSA)')]
-AirportLimitOption = Annotated[int, typer.Option('--limit', min=1, max=20, help='후보 수')]
+AirportLimitOption = Annotated[int, typer.Option('--limit', min=1, max=AIRPORT_MAX_LIMIT, help='후보 수')]
 FlightIdArgument = Annotated[str, typer.Argument(metavar='ID', help='search flights 결과의 id')]
 BriefOption = Annotated[
     bool,

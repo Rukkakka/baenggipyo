@@ -276,6 +276,7 @@ def search_payload(
     version: int | None = None,
     selected: list[str] | None = None,
     descending: bool = False,
+    skip: int = 0,
 ) -> NaverFlightInternationalSearchFlightsRequestPayloadModel:
     # 웹의 카드혜택 끔/켬. 웹은 검색 요청에 hasCardBenefit 를 늘 넣어 보내고 기본은 true 다 (_app 번들 hasCardBenefitFilter 기본 true,
     # 662 청크 hasCardBenefit:D). 2026-11-27 ICN↔NRT 40건: 켜면 카드 운임이 40건 모두 오고 순서가 카드 할인가 기준, 끄면 0건이고
@@ -323,5 +324,5 @@ def search_payload(
             )
             for leg in legs
         ],
-        flight_filter=NaverFlightFilterModel(filter=flight_filter, limit=limit, sort={key: value * direction for key, value in SORT_BY_LABEL[sort].items()}),
+        flight_filter=NaverFlightFilterModel(filter=flight_filter, limit=limit, skip=skip, sort={key: value * direction for key, value in SORT_BY_LABEL[sort].items()}),
     )

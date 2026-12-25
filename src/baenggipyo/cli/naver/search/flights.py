@@ -48,11 +48,13 @@ from baenggipyo.providers.naver.service.airport import (
 from baenggipyo.providers.naver.service.common.constants import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
+    NEXT_TTL_MINUTES,
 )
 from baenggipyo.providers.naver.service.common.models import (
     NaverFlightConditions,
 )
 from baenggipyo.providers.naver.service.common.search import (
+    check_next_shape,
     trip_type_of,
 )
 from baenggipyo.providers.naver.service.domestic.search import search_domestic_flights
@@ -111,6 +113,16 @@ DescOption = Annotated[
     typer.Option(
         '--desc',
         help='정렬을 내림차순으로 (가격 높은 순, 출발 늦은 순, 소요시간 긴 순). 국제선만, --sort 합계 와는 함께 쓸 수 없다',
+    ),
+]
+
+NextOption = Annotated[
+    str | None,
+    typer.Option(
+        '--next',
+        help=f'앞 검색 결과의 next 값 (국내선 왕복은 legs[].next). 처음 검색과 같은 조건으로 주면 다음 묶음을 받는다 (처음 검색 뒤 약 {NEXT_TTL_MINUTES}분 안). '
+        '--sort 합계 와는 함께 쓸 수 없다',
+        show_default=False,
     ),
 ]
 
@@ -201,21 +213,25 @@ def search_flights_command(
     card: CardOption = False,
     limit: Annotated[
         int,
-        typer.Option('--limit', min=1, max=MAX_LIMIT, help='돌려줄 항공권 수')
+        typer.Option('--limit', min=1, max=MAX_LIMIT, help='돌려줄 항공권 수 (국내선 왕복은 방향마다)')
     ] = DEFAULT_LIMIT,
+    next_page: NextOption = None,
     brief: BriefOption = True,
     pretty: PrettyOption = None,
 ) -> None:
-    """편도·왕복·다구간 항공권 (요청: 공항 해석 입력마다 1회 + 판매처 이름 1회 + 검색 1~2회, 국제선 10~20초·국내선 수 초).
+    """편도·왕복·다구간 항공권 (요청: 공항 해석 입력마다 1회 + 판매처 이름 1회 + 검색 1~2회(국내선 같은 날 왕복은 1회 더), 국제선 10~20초·국내선 수 초).
 
     대표 가격(price_per_adult_krw, total_price_krw)은 어떤 결제수단으로도 받을 수 있는 운임의 최저가다. 이벤트 할인이 있으면 할인
     뒤 가격이고 할인 전 정가는 regular_* (--full) 로 준다. 특정 카드로만 받는 더 싼 가격은 --card 를 줄 때만 card_discount_* 로 따로
-    준다. 국내선 왕복(김포↔제주 등)은 결과 모양이 다르다: itineraries 대신 가는 편·오는 편
+    준다. 국내선 왕복(김포↔제주 등)은 결과 모양이 다르다: items 대신 가는 편·오는 편
     목록(legs[])에서 하나씩 고른다. 국내선 다구간과 국내·국제가 섞인 노선은 찾지 않는다.
     --stops·--max-duration·--min-price·--max-price·--same-airline 은 네이버 서버가 거르는 국제선 조건이다.
 
     예: baenggipyo naver search flights ICN NRT --depart 2026-11-15 --return 2026-11-20
     """
+    # 셸 복사로 앞뒤 공백·개행이 붙어 올 수 있다 (빈 글자는 모양 검사가 그대로 막는다)
+    if next_page is not None:
+        next_page = next_page.strip()
     raw_legs = parse_legs(origin, destination, depart, return_, leg)
     hours = parse_leg_hours(raw_legs, depart_time, return_time)
     sort_by = one_of(sort, FLIGHT_SORTS, '--sort', SORT_ALIASES) if sort is not None else None
@@ -225,9 +241,14 @@ def search_flights_command(
     max_duration_minutes = parse_max_duration_minutes(max_duration)
     if desc and sort_by == '합계':
         raise typer.BadParameter('--desc 는 --sort 합계 와 함께 쓸 수 없습니다', param_hint='--desc')
+    if next_page is not None and sort_by == '합계':
+        raise typer.BadParameter('--next 는 --sort 합계 와 함께 쓸 수 없습니다', param_hint='--next')
     if sort_by in RETURN_SORTS and len(raw_legs) != 2:
         raise typer.BadParameter('오는 편 정렬은 왕복에만 씁니다', param_hint='--sort')
     with handle_errors(SOURCE), NaverClient() as client:
+        # 값의 모양은 공항 해석 요청(입력마다 1회) 전에 막는다. NaverClient() 는 만들 때 요청을 보내지 않는다 (브라우저는 첫 요청 때 뜬다)
+        if next_page is not None:
+            check_next_shape(next_page)
         conditions = _conditions(
             adults, children, infants, cabin, direct, airline, hours, card,
             stop_counts=stop_counts,
@@ -248,8 +269,8 @@ def search_flights_command(
             # 웹 국내선 기본은 좌석 전체·출발시각순이다 (국제선은 일반석·가격순). 고르지 않은 값은 소스 웹 기본을 따른다
             if cabin is None:
                 conditions = conditions.model_copy(update={'all_cabins': True})
-            domestic = search_domestic_flights(client, legs, conditions=conditions, sort=sort_by, limit=limit)
-            emit(domestic, pretty, notes=domestic.notes, brief=brief)
+            domestic = search_domestic_flights(client, legs, conditions=conditions, sort=sort_by, limit=limit, next_page=next_page)
+            emit(domestic, pretty, brief=brief)
             return
         if sort_by in RETURN_SORTS and trip_type_of(legs) != '왕복':
             # 구간이 둘이어도 왕복이 아닐 수 있다 (--leg ICN-NRT-… --leg KIX-ICN-… 는 다구간). 오는 편은 왕복에만 있다
@@ -258,5 +279,5 @@ def search_flights_command(
                 message='오는 편 정렬은 왕복에만 씁니다',
                 hint='--return 으로 왕복을 찾거나 --sort 를 가격·출발시각·소요시간으로 바꾸세요',
             )
-        result = search_flights(client, legs, conditions=conditions, sort=sort_by or '가격', limit=limit, descending=desc)
-        emit(result, pretty, notes=result.notes, brief=brief)
+        result = search_flights(client, legs, conditions=conditions, sort=sort_by or '가격', limit=limit, descending=desc, next_page=next_page)
+        emit(result, pretty, brief=brief)

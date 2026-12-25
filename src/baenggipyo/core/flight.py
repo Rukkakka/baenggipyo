@@ -15,6 +15,12 @@ from pydantic import (
     model_serializer,
 )
 
+from baenggipyo.core.notes import (
+    in_parens,
+    limit_max_hint,
+    note,
+)
+from baenggipyo.core.result import PageFields
 from baenggipyo.core.schema import RequestModel
 
 from typing import (
@@ -196,7 +202,7 @@ class Airport(FlightModel):
         return frozenset(fields)
 
 
-class AirportSearchResult(BaseModel):
+class AirportSearchResult(PageFields):
     """`search airports` 결과 (두 소스 같은 모양)."""
 
     model_config = ConfigDict(
@@ -207,14 +213,39 @@ class AirportSearchResult(BaseModel):
         str,
         Field(description='검색어')
     ]
-    returned: Annotated[
-        int,
-        Field(description='돌려준 후보 수')
-    ]
-    airports: Annotated[
+    items: Annotated[
         list[Airport],
         Field(description='공항·도시 후보 (소스가 준 순서. 네이버는 도시가 그 도시의 공항보다 먼저)')
     ]
+
+
+# `search airports` 의 `--limit` 최대
+AIRPORT_MAX_LIMIT: int = 10
+
+
+def airport_result(query: str, candidates: list[Airport], limit: int, *, received: int, server_max: int) -> AirportSearchResult:
+    """공항 찾기 결과. 소스가 준 후보 순서 앞 `limit` 개를 내고, 잘랐으면 [일부] 로 알린다.
+
+    Args:
+        received: 소스가 준 후보 수 (나라 후보처럼 baenggipyo 가 뺀 것도 센다).
+        server_max: 소스가 한 번에 주는 최대 수. 다음 목록을 받는 방법이 없어, 이만큼 줬으면 찾는 곳이 빠졌을 수 있다. 그때 `total` 은
+            모름(null), `has_more` 는 true 이고 더 자세히 다시 찾으라고 알린다. 덜 줬으면 받은 후보가 전부다.
+    """
+    server_full = received >= server_max
+    cut = len(candidates) > limit
+    notes = [note('일부', f'받은 후보 {len(candidates)}곳 중 앞 {limit}곳만 보여 줍니다{in_parens(limit_max_hint(limit, AIRPORT_MAX_LIMIT))}')] if cut else []
+    if server_full:
+        dropped = received - len(candidates)
+        given = f'사이트가 후보를 한 번에 {server_max}개까지만 주고' + (f'(그중 {dropped}개는 나라처럼 검색에 쓸 수 없거나 겹쳐 뺐습니다)' if dropped > 0 else '')
+        notes.append(note('일부', f'{given} 다음 목록은 없어, 찾는 곳이 이 안에 없을 수 있습니다. 없으면 더 자세한 이름(예: 산 → 부산)이나 공항 코드(예: PUS)로 다시 찾으세요'))
+    return AirportSearchResult(
+        query=query,
+        total=None if server_full else len(candidates),
+        limit=limit,
+        has_more=cut or server_full,
+        items=candidates[:limit],
+        notes=notes,
+    )
 
 
 class SearchLeg(FlightModel):
@@ -605,7 +636,7 @@ class CalendarDay(FlightModel):
 def cheapest_days(days: list[CalendarDay]) -> list[CalendarDay]:
     """달력 결과 맨 위에 올릴 싼 날 (`CHEAPEST_DAY_COUNT` 일, 같은 값이면 이른 날 먼저).
 
-    `days` 는 날짜 순이라 에이전트가 수십 개 값에서 최저가를 직접 골라야 한다. 고르다 틀리기 쉬워 싼 날을 따로 준다.
+    인자 `days`(결과의 `items`)는 날짜 순이라 에이전트가 수십 개 값에서 최저가를 직접 골라야 한다. 고르다 틀리기 쉬워 싼 날을 따로 준다.
     """
     priced = [day for day in days if day.min_price_per_adult_krw is not None]
     return sorted(priced, key=lambda day: (day.min_price_per_adult_krw or 0, day.date))[:CHEAPEST_DAY_COUNT]
@@ -614,7 +645,7 @@ def cheapest_days(days: list[CalendarDay]) -> list[CalendarDay]:
 # 두 소스 달력 결과의 `cheapest_days` 필드. 설명의 날 수를 `CHEAPEST_DAY_COUNT` 에서 만든다
 CheapestDays = Annotated[
     list[CalendarDay],
-    Field(description=f'days 중 싼 순 앞의 {CHEAPEST_DAY_COUNT}일 (같은 값이면 이른 날 먼저)')
+    Field(description=f'items 중 싼 순 앞의 {CHEAPEST_DAY_COUNT}일 (같은 값이면 이른 날 먼저)')
 ]
 
 

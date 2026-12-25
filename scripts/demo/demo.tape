@@ -36,7 +36,7 @@ Type "clear" Enter
 Sleep 300ms
 Show
 
-Type `baenggipyo naver search flights ICN KIX --depart 2026-11-20 --limit 3 | jq '.itineraries[] | {airline: .journeys[0].segments[0].airline, departure_at: .journeys[0].departure_at, total_price_krw}'`
+Type `baenggipyo naver search flights ICN KIX --depart 2026-11-20 --limit 3 | jq '.result.items[] | {airline: .journeys[0].segments[0].airline, departure_at: .journeys[0].departure_at, total_price_krw}'`
 Sleep 600ms
 Enter
 # 네이버 국제선 검색은 10~20초 걸린다. 입력한 명령에도 total_price_krw 가 있어, 결과에만 나오는 '"total_price_krw": 숫자' 를 기다린다

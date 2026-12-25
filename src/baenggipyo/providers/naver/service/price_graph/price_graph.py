@@ -49,8 +49,8 @@ def _history_from(
     """응답을 출력 모델로 바꾼다 (서버를 부르지 않는다)."""
     # 서버는 기간의 모든 날을 주고 그날 기록이 없으면 lowestFare 가 null 이다 (2026-12-05 비즈니스석 인천↔나리타 60일 중 49일).
     # 달력처럼 가격이 있는 날만 낸다 (사용자 결정 2026-12-05). 날짜를 못 읽는 행도 쓸 수 없어 뺀다
-    # 리뷰 오탐 (2026-12-11): 날짜 없는 행을 notes 없이 빼도 평균과 새로 어긋나지 않는다. 평균은 서버 값이라 원래 days 의 평균이 아니다
-    # (인천→리스본 편도 평균 718,350원, days 30일 평균 748,943원). 날짜를 모르는 행은 낼 자리도 없다. 달력 달 모드도 같다
+    # 리뷰 오탐 (2026-12-11): 날짜 없는 행을 notes 없이 빼도 평균과 새로 어긋나지 않는다. 평균은 서버 값이라 원래 items 의 평균이 아니다
+    # (인천→리스본 편도 평균 718,350원, items 30일 평균 748,943원). 날짜를 모르는 행은 낼 자리도 없다. 달력 달 모드도 같다
     days = [
         NaverPriceHistoryDay(date=fare.search_date, lowest_price_per_adult_krw=_won(fare.lowest_fare))
         for fare in (graph.fares if graph is not None and graph.fares else [])
@@ -75,8 +75,10 @@ def _history_from(
         direct=direct,
         period_days=period,
         average_price_per_adult_krw=None if average is None else _won(average),
-        returned=len(days),
-        days=days,
+        total=len(days),
+        limit=None,
+        has_more=False,
+        items=days,
         notes=notes,
     )
 

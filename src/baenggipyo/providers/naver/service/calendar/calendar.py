@@ -8,6 +8,7 @@ from baenggipyo.core.flight import (
     CalendarDay,
     cheapest_days,
 )
+from baenggipyo.core.notes import in_parens, limit_max_hint, note
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.api.models.request.calendar import (
@@ -130,10 +131,11 @@ def get_calendar(
         days.sort(key=lambda day: day.date)
     notes = [ESTIMATE_NOTE]
     if depart_mode and skipped:
-        notes.append(
+        notes.append(note(
+            '제외',
             f'{depart_date} 출발 행 {skipped}개는 오는 날이나 가격을 받지 못해 뺐습니다'
-            + ('. search flights 로 찾으세요' if not days else '')
-        )
+            + ('. search flights 로 찾으세요' if not days else ''),
+        ))
     elif depart_mode and not days:
         # 빈 응답만으로는 범위 밖의 날인지 검색이 드문 노선인지 가릴 수 없다 (달 모드처럼 서버가 준 마지막 날을 볼 행이 없다).
         # 2026-12-05 인천→나리타 --depart 2028-01-09(약 13개월 뒤)는 0일이었다
@@ -144,7 +146,7 @@ def get_calendar(
     elif anytime and not days:
         notes.append('값이 있는 날이 없습니다. 최근에 이 노선을 검색한 사람이 적으면 비어 있을 수 있으니 search flights 로 찾으세요')
     elif anytime and found_count > limit:
-        notes.append(f'값이 있는 {found_count}일 중 싼 순 {limit}일만 보여 줍니다 (--limit 최대 {CALENDAR_ANYTIME_MAX_LIMIT})')
+        notes.append(note('일부', f'값이 있는 {found_count}일 중 싼 순 {limit}일만 보여 줍니다{in_parens(limit_max_hint(limit, CALENDAR_ANYTIME_MAX_LIMIT))}'))
     elif month is not None and not depart_mode and not anytime and not days and last_date is not None and month > last_date[:7]:
         # 인기 노선도 약 1년 뒤까지만 온다 (2026-11-01 ICN→NRT: 편도 2027-10-30·왕복 2027-10-27 까지, 2027-12 는 0일. 같은 달 search flights 도 0건)
         notes.append(
@@ -161,8 +163,10 @@ def get_calendar(
         month=None if depart_mode else month,
         depart_date=depart_date,
         direct=direct,
-        returned=len(days),
+        total=found_count,
+        limit=limit if anytime else None,
+        has_more=anytime and found_count > limit,
         cheapest_days=cheapest_days(days),
-        days=days,
+        items=days,
         notes=notes,
     )

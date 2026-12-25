@@ -110,6 +110,7 @@ def search_payload(
     seat_classes: list[str] | None = None,
     airlines: list[str] | None = None,
     arrival_after: str | None = None,
+    skip: int = 0,
 ) -> NaverFlightDomesticSearchFlightsRequestPayloadModel:
     flight_filter: dict[str, object] = {'type': direction}
     # 좌석 전체(웹 기본)면 seatClass 를 보내지 않는다. 웹도 보내지 않아 같은 편의 특가석·할인석·일반석·비즈니스석이 모두 온다
@@ -133,7 +134,7 @@ def search_payload(
         initial_request=initial,
         version=version,
         flight_filter=NaverFlightFilterModel(
-            filter=flight_filter, limit=limit, sort=DOMESTIC_SORT_BY_LABEL[sort] if sort else DOMESTIC_WEB_DEFAULT_SORT[direction],
+            filter=flight_filter, limit=limit, skip=skip, sort=DOMESTIC_SORT_BY_LABEL[sort] if sort else DOMESTIC_WEB_DEFAULT_SORT[direction],
         ),
     )
 

@@ -4,6 +4,7 @@ from baenggipyo.core.errors import RouteNotSupportedError
 from baenggipyo.core.flight import (
     Airport,
     AirportSearchResult,
+    airport_result,
 )
 from baenggipyo.core.place import (
     pick_place,
@@ -29,17 +30,23 @@ from typing import Literal
 
 AIRPORT_TYPENAME: str = 'SearchAirport'
 CITY_TYPENAME: str = 'SearchCity'
+# 자동완성이 한 번에 주는 후보 최대 수 (나라 후보 포함). 요청에 개수·페이지 칸이 없고(first·limit·size·page·offset 을 넣으면 GraphQL 검증 실패) 서버가 정한다
+# (2026-12-19 실측: '산'·'스'·'아'·'런던' 모두 10개, '도쿄' 4개·'서울' 5개)
+AUTOCOMPLETE_MAX_RESULTS: int = 10
 
 
-def _autocomplete(client: NaverClient, query: str) -> list[NaverLocationModel]:
+def _autocomplete(client: NaverClient, query: str) -> tuple[list[NaverLocationModel], int]:
+    """쓸 수 있는 후보와, 서버가 준 후보 수 (뺀 것 포함)."""
     response = client.run_request_autocomplete_locations(NaverAutocompleteLocationsRequestPayloadModel(query=query))
     data = unwrap_graphql(response, response.data, '공항 검색')
+    received = data.autocomplete_locations or []
     # 나라·대륙 후보와 코드가 없는 후보는 검색에 쓸 수 없다 (빈 코드가 요청 모델에 들어가 입력 오류처럼 보이지 않게 여기서 뺀다)
-    return [
-        location for location in data.autocomplete_locations or []
+    usable = [
+        location for location in received
         if (location.typename == AIRPORT_TYPENAME and location.airport_code)
         or (location.typename == CITY_TYPENAME and location.city_code)
     ]
+    return usable, len(received)
 
 
 def _to_airport(location: NaverLocationModel) -> Airport:
@@ -72,12 +79,12 @@ def _to_location(location: NaverLocationModel) -> NaverLocation:
 
 def search_airports(client: NaverClient, query: str, *, limit: int) -> AirportSearchResult:
     """이름이나 코드로 공항·도시 후보를 찾는다 (요청 1회). 도시가 그 도시의 공항보다 먼저 온다."""
-    airports = [_to_airport(location) for location in _autocomplete(client, query)][:limit]
-    return AirportSearchResult(query=query, returned=len(airports), airports=airports)
+    locations, received = _autocomplete(client, query)
+    return airport_result(query, [_to_airport(location) for location in locations], limit, received=received, server_max=AUTOCOMPLETE_MAX_RESULTS)
 
 
 def _resolve_location(client: NaverClient, text: str) -> NaverLocation:
-    return _to_location(pick_place(text, _autocomplete(client, text.strip()), _to_airport))
+    return _to_location(pick_place(text, _autocomplete(client, text.strip())[0], _to_airport))
 
 
 def resolve_locations(client: NaverClient, *texts: str) -> list[NaverLocation]:

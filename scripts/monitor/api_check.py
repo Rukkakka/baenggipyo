@@ -5,7 +5,8 @@
 - 정상: exit 0 이고 결과가 1건 이상
 - 고장: 응답 형식 오류·서버 거절(4xx·500)·내부 오류 같은 에러, 결과 0건, JSON 이 아닌 출력. 인기 노선이라 0건이면 사이트가 바뀐 것으로 본다.
   출발 시각대 조건을 건 검색은 그 시각대 밖 항공권이 섞여도 고장이다 (네이버가 필터를 말없이 무시하게 된 것).
-  네이버 국내선 같은 날 왕복은 가는 편 도착 전에 떠나는 오는 편이 섞여도 고장이다 (서버 필터 arrivalTypeTimeFilter 를 무시하게 된 것)
+  네이버 국내선 같은 날 왕복은 안내가 알린 기준 시각(가는 편 중 가장 이른 도착) 전에 떠나는 오는 편이 섞이거나 안내가 없거나 기준이 받은 가는 편의
+  가장 이른 도착보다 늦어도 고장이다 (서버 필터 arrivalTypeTimeFilter 를 무시하게 된 것)
 - 확인 못 함: GitHub 러너를 받지 못한 조회 잡(결과 파일 없음), 봇 차단·요청 제한·네트워크 오류·서버 일시 오류(502·503 등)·검색 시간 초과·검색 직후 매진, 판매처가 모두 빠진 상세.
   사이트가 바뀐 것인지 알 수 없다
 
@@ -19,6 +20,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -34,9 +36,10 @@ class Step:
         label: 결과 표에 쓰는 이름.
         command: CLI 명령 경로 (예: `('naver', 'search', 'flights')`).
         args: 인자. `{depart}`(오늘부터 DAYS_AHEAD 일 뒤), `{return}`(그 TRIP_DAYS 일 뒤), `{month}`(출발 달), `{id}`(바로 앞 검색 결과의
-            첫 항공권 ID), `{return_id}`(바로 앞 네이버 국내선 왕복 검색의 오는 편 첫 ID)를 채운다.
+            첫 항공권 ID), `{return_id}`(바로 앞 네이버 국내선 왕복 검색의 오는 편 첫 ID), `{next}`(바로 앞 `search flights` 결과의
+            `next`, 국내선 왕복은 첫 `legs[].next`)를 채운다.
         hours: `--depart-time`·`--return-time` 으로 건 출발 시각대 (시작 시, 끝 시). 차례로 첫·둘째 구간이고, 결과가 모두 그 안이어야 정상이다.
-        same_day: 같은 날 왕복이면 오는 편이 모두 가는 편 중 가장 이른 도착 뒤에 떠나야 정상이다.
+        same_day: 같은 날 왕복이면 안내(notes)가 알린 기준 시각(가는 편 전체 중 가장 이른 도착)이 있고, 오는 편이 모두 그 뒤에 떠나야 정상이다.
         stops: `--stops` 로 건 경유 횟수. 결과의 모든 여정이 그 횟수여야 정상이다.
     """
 
@@ -59,7 +62,7 @@ FLIGHT: tuple[str, ...] = ('{id}', '--limit', '3', '--offer-urls', '0')
 ROUND_TRIP_SEARCH: tuple[str, ...] = ('--depart', '{depart}', '--return', '{return}', '--limit', '2', '--brief')
 ROUND_TRIP_FLIGHT: tuple[str, ...] = ('{id}', '{return_id}', '--limit', '3', '--offer-urls', '0')
 
-# 러너 하나가 묶음 하나를 돈다. 국제선·국내선을 러너 둘로 나눈다 (한 묶음 10~24번쯤: 국제선 공항 1 + 달력 3 + 어디든지 2 + 검색 4~7 + flight 3~11, 국내선 달력 3 + 검색 4~7 + flight 3~11). 처음에는 시간당 상한 때문에 나눴고,
+# 러너 하나가 묶음 하나를 돈다. 국제선·국내선을 러너 둘로 나눈다 (한 묶음 10~24번쯤: 국제선 공항 1 + 달력 3 + 어디든지 2 + 검색 5~8 + flight 3~11, 국내선 달력 3 + 검색 5~8 + flight 3~11). 처음에는 시간당 상한 때문에 나눴고,
 # 상한을 없앤 뒤(2026-11-29)에도 나눔은 그대로 둔다. 러너마다 요청 제한 상태가 따로라 한 묶음이 봇 차단으로 쿨다운에 들어가도 다른 묶음은 계속 부른다. 막힌 묶음을 다른 러너로 다시 돌리지는 않는다 (막힌 날은 확인 못 함으로 남긴다).
 # 왕복은 네이버 국내선만 부른다. 네이버 국내선 왕복만 결과 모양(`legs[]`)과 요청(오는 편 검색, 두 편 예약 가격)이 편도와 다르다. 스카이스캐너
 # 국내선 왕복은 결과가 8천 건·100MB 를 넘는다. 노선은 결과가 0건일 리 없는 인기 노선으로 고른다 (0건이면 고장으로 본다)
@@ -68,8 +71,11 @@ GROUPS: dict[str, tuple[Step, ...]] = {
         Step('공항 찾기', ('naver', 'search', 'airports'), ('인천',)),
         Step('국제선 검색 인천→도쿄', ('naver', 'search', 'flights'), ('ICN', 'NRT', *SEARCH)),
         Step('국제선 상세', ('naver', 'flight'), FLIGHT),
+        # 이어 받기(--next)는 바로 앞 검색의 next 값으로 부른다 (상세는 `{next}` 를 바꾸지 않아 그 값이 남아 있다). --limit 2 라 꽉 차 값이 온다
+        Step('국제선 검색 이어 받기 인천→도쿄', ('naver', 'search', 'flights'), ('ICN', 'NRT', *SEARCH, '--next', '{next}')),
         Step('국내선 검색 김포→제주', ('naver', 'search', 'flights'), ('GMP', 'CJU', *SEARCH)),
         Step('국내선 상세', ('naver', 'flight'), FLIGHT),
+        Step('국내선 검색 이어 받기 김포→제주', ('naver', 'search', 'flights'), ('GMP', 'CJU', *SEARCH, '--next', '{next}')),
         Step('국내선 왕복 검색 김포↔제주', ('naver', 'search', 'flights'), ('GMP', 'CJU', *ROUND_TRIP_SEARCH)),
         Step('국내선 왕복 상세', ('naver', 'flight'), ROUND_TRIP_FLIGHT),
         # 출발 시각대는 네이버 서버 필터다 (국제선 filter.departureTime, 국내선 filter.segment__departure__time). 필터 키가 바뀌어 무시되면
@@ -78,7 +84,8 @@ GROUPS: dict[str, tuple[Step, ...]] = {
              ('ICN', 'NRT', '--depart', '{depart}', '--depart-time', '06-12', '--limit', '5', '--brief'), hours=((6, 12),)),
         Step('국내선 왕복 검색 가는 편 06~12시·오는 편 18~24시', ('naver', 'search', 'flights'),
              ('GMP', 'CJU', *ROUND_TRIP_SEARCH, '--depart-time', '06-12', '--return-time', '18-24'), hours=((6, 12), (18, 24))),
-        # 서버 필터(arrivalTypeTimeFilter)라 키가 바뀌어 무시되면 결과는 그대로 나와 위 검색으로는 모른다.
+        # 서버 필터(arrivalTypeTimeFilter)라 키가 바뀌어 무시되면 결과는 그대로 나와 위 검색으로는 모른다. 기준 시각은 안내(notes)가 알리고
+        # (가는 편 전체의 가장 이른 도착이라 받은 가는 편보다 이를 수 있다) 오는 편이 그 전에 떠나면 고장이다.
         # `--sort 출발시각` 은 두 방향 모두 이른 순이라(국내선 기본은 오는 편이 늦은 순이라 필터가 꺼져도 늦은 편만 와 못 잡는다) 필터가 꺼지면 이른 오는 편이 보이고, 가는 편도 서버 필터의 기준과 같은 이른 5편이다
         Step('국내선 같은 날 왕복 김포↔제주', ('naver', 'search', 'flights'),
              ('GMP', 'CJU', '--depart', '{depart}', '--return', '{depart}', '--sort', '출발시각', '--limit', '5', '--brief'), same_day=True),
@@ -117,8 +124,8 @@ STATUS_LABELS: dict[str, str] = {OK: '✅ 정상', BROKEN: '❌ 고장', UNKNOWN
 # 사이트가 바뀐 것인지 알 수 없는 에러. 아래 `_is_unknown` 이 BROWSER_UNAVAILABLE 의 Chromium 시간 초과(reason LAUNCH_TIMEOUT)와
 # 첫 화면 문서 5xx(UPSTREAM_ERROR, entry_page)도 확인 못 함으로 본다. 그 밖의 에러 코드(PARSE_ERROR, INTERNAL_ERROR, NOT_FOUND, AIRPORT_NOT_FOUND 등)는 고장이다
 UNKNOWN_CODES: frozenset[str] = frozenset({'RATE_LIMITED', 'NETWORK_ERROR', 'FARE_UNAVAILABLE'})
-# 결과 수를 셀 키. 네이버 국내선 왕복 검색만 `legs[].itineraries` 다
-COUNT_KEYS: tuple[str, ...] = ('offers', 'itineraries', 'airports', 'days', 'destinations')
+# 결과 수를 셀 키 (`result` 안). 네이버 국내선 왕복 검색만 `legs[].items` 다
+COUNT_KEYS: tuple[str, ...] = ('offers', 'items')
 
 BROKEN_LABEL: str = 'api-broken'
 BLOCKED_LABEL: str = 'api-blocked'
@@ -174,8 +181,8 @@ def _is_unknown(error: dict[str, object]) -> bool:
 
 
 def _directions(data: dict[str, object]) -> list[list[object]]:
-    """검색 결과의 항공권을 방향마다. 네이버 국내선 왕복 검색만 `legs[].itineraries` 로 가는 편·오는 편을 나눠 주고, 다른 검색은 방향 하나다."""
-    itineraries = data.get('itineraries')
+    """검색 결과(`result`)의 항공권을 방향마다. 네이버 국내선 왕복 검색만 `legs[].items` 로 가는 편·오는 편을 나눠 주고, 다른 검색은 방향 하나다."""
+    itineraries = data.get('items')
     if isinstance(itineraries, list):
         return [itineraries]
     legs = data.get('legs')
@@ -183,7 +190,7 @@ def _directions(data: dict[str, object]) -> list[list[object]]:
         return []
     directions: list[list[object]] = []
     for leg in legs:
-        items = leg.get('itineraries') if isinstance(leg, dict) else None
+        items = leg.get('items') if isinstance(leg, dict) else None
         directions.append(items if isinstance(items, list) else [])
     return directions
 
@@ -205,6 +212,19 @@ def _first_id(directions: list[list[object]], index: int) -> str:
     first = items[0] if items else None
     value = first.get('id') if isinstance(first, dict) else None
     return value if isinstance(value, str) else ''
+
+
+def _next_token(data: dict[str, object]) -> str:
+    """검색 결과(`result`)의 이어 받기 값 `next`. 네이버 국내선 왕복은 최상위에 없어 `legs[]` 의 첫 값. 없으면 빈 문자열."""
+    value = data.get('next')
+    if isinstance(value, str) and value:
+        return value
+    legs = data.get('legs')
+    for leg in legs if isinstance(legs, list) else []:
+        value = leg.get('next') if isinstance(leg, dict) else None
+        if isinstance(value, str) and value:
+            return value
+    return ''
 
 
 def _outside_hours(data: dict[str, object], hours: tuple[tuple[int, int], ...]) -> int:
@@ -241,14 +261,16 @@ def _wrong_stops(data: dict[str, object], stops: int) -> int:
     return wrong
 
 
-def _early_returns(data: dict[str, object]) -> int:
-    """같은 날 왕복에서 가는 편 중 가장 이른 도착보다 먼저 떠나는 오는 편 수. 방향이 둘이 아니거나 가는 편 도착 시각이 없으면 0.
+def _same_day_problem(data: dict[str, object], notes: object) -> str | None:
+    """같은 날 왕복의 오는 편 기준 시각이 어긋난 내용. 정상이거나 방향이 둘이 아니거나 가는 편 도착 시각이 없으면 None.
 
-    같은 시각 출발은 세지 않는다. 서버 필터가 `{arrival_after}-23:59` 범위라 같은 분 출발은 서버가 주는 정상 편이다.
+    기준 시각은 안내(`notes`)의 `가장 이른 도착(HH:MM)` 에서 읽는다 (가는 편 전체의 가장 이른 도착이라 받은 가는 편보다 이를 수 있다).
+    도착 시각이 있는 가는 편이 없으면 서비스가 조건도 안내도 내지 않는 정상 경우다. 같은 분 출발은 세지 않는다.
+    서버 필터가 `{arrival_after}-23:59` 범위라 같은 분 출발은 서버가 주는 정상 편이다.
     """
     directions = _directions(data)
     if len(directions) != 2:
-        return 0
+        return None
 
     def first_journey(item: object, key: str) -> str | None:
         journeys = item.get('journeys') if isinstance(item, dict) else None
@@ -256,15 +278,43 @@ def _early_returns(data: dict[str, object]) -> int:
         value = journey.get(key) if isinstance(journey, dict) else None
         return value if isinstance(value, str) and len(value) >= 16 else None
 
-    arrivals = [value for item in directions[0] if (value := first_journey(item, 'arrival_at'))]
+    arrivals = [value[11:16] for item in directions[0] if (value := first_journey(item, 'arrival_at'))]
     if not arrivals:
-        return 0
+        return None
     earliest = min(arrivals)
-    return sum(1 for item in directions[1] if (value := first_journey(item, 'departure_at')) and value < earliest)
+    reference = None
+    for text in notes if isinstance(notes, list) else []:
+        if isinstance(text, str) and '오는 편: 가는 날과 오는 날이 같아' in text and (found := re.search(r'가장 이른 도착\((\d{2}:\d{2})\)', text)):
+            reference = found.group(1)
+            break
+    if reference is None:
+        return '같은 날 왕복인데 오는 편 기준 시각 안내가 없음'
+    if reference > earliest:
+        return f'오는 편 기준({reference})이 받은 가는 편의 가장 이른 도착({earliest})보다 늦음'
+    early = sum(1 for item in directions[1] if (value := first_journey(item, 'departure_at')) and value[11:16] < reference)
+    if early:
+        return f'기준 시각({reference}) 전에 떠나는 오는 편 {early}건 (같은 날 왕복 필터가 무시됨)'
+    return None
 
 
-def _run_step(step: Step, values: dict[str, str]) -> tuple[str, str, dict[str, object] | None]:
-    """(판정, 내용, stdout JSON)."""
+def _next_missing_is_broken(data: dict[str, object], notes: list[object]) -> bool:
+    """`--limit` 만큼 꽉 차고 끝난 검색이 `next` 를 주지 않았으면 참. 이어 받기 값(검색 번호 `__v`·완료 표시)이 응답에서 빠진 고장이다.
+
+    `next` 없음, `has_more` 가 true, `returned` 와 `limit` 이 같은 int, 덜 끝남 안내(`시간 상한에 닿아`) 없음을 모두 만족할 때다.
+    완료 표시만 빠지고 꽉 찬 검색도 네이버가 `has_more` 를 true 로 내므로 참이다. 최상위만 본다: 왕복·같은 날 왕복은 최상위에
+    `limit`·`returned` 가 없어 거짓이다 (왕복 뒤에는 이어 받기 단계가 없고, 오는 편을 새로 검색하면 일부러 `next` 를 내지 않는 갈래가 있다).
+    """
+    returned, limit = data.get('returned'), data.get('limit')
+    return (
+        not data.get('next')
+        and data.get('has_more') is True
+        and isinstance(returned, int) and isinstance(limit, int) and returned == limit
+        and not any('시간 상한에 닿아' in str(note) for note in notes)
+    )
+
+
+def _run_step(step: Step, values: dict[str, str]) -> tuple[str, str, dict[str, object] | None, list[object]]:
+    """(판정, 내용, stdout JSON 의 `result`, 맨 위 `notes`(리스트가 아니거나 실패면 `[]`))."""
     command = [*step.command, *(arg.format(**values) for arg in step.args)]
     print(f"::group::baenggipyo {' '.join(command)}", flush=True)
     try:
@@ -274,7 +324,7 @@ def _run_step(step: Step, values: dict[str, str]) -> tuple[str, str, dict[str, o
         )
     except subprocess.TimeoutExpired:
         print('::endgroup::', flush=True)
-        return UNKNOWN, f'{COMMAND_TIMEOUT_SECONDS}초 안에 끝나지 않음', None
+        return UNKNOWN, f'{COMMAND_TIMEOUT_SECONDS}초 안에 끝나지 않음', None, []
     print(done.stderr.strip())
     print(done.stdout.strip()[:2000])
     print('::endgroup::', flush=True)
@@ -282,32 +332,35 @@ def _run_step(step: Step, values: dict[str, str]) -> tuple[str, str, dict[str, o
         try:
             data = json.loads(done.stdout)
         except ValueError:
-            return BROKEN, 'stdout 이 JSON 이 아님', None
+            return BROKEN, 'stdout 이 JSON 이 아님', None, []
         if not isinstance(data, dict):
-            return BROKEN, 'stdout 이 JSON 객체가 아님', None
+            return BROKEN, 'stdout 이 JSON 객체가 아님', None, []
+        notes = data.get('notes')
+        note_list = notes if isinstance(notes, list) else []
+        result = data.get('result')
+        data = result if isinstance(result, dict) else {}
         count = _count(data)
         outside = _outside_hours(data, step.hours) if step.hours else 0
         if outside:
-            return BROKEN, f'출발 시각대 밖 항공권 {outside}건 (시간 필터가 무시됨)', data
-        early = _early_returns(data) if step.same_day else 0
-        if early:
-            return BROKEN, f'가는 편 도착 전에 떠나는 오는 편 {early}건 (같은 날 왕복 필터가 무시됨)', data
+            return BROKEN, f'출발 시각대 밖 항공권 {outside}건 (시간 필터가 무시됨)', data, note_list
+        same_day_problem = _same_day_problem(data, notes) if step.same_day else None
+        if same_day_problem:
+            return BROKEN, same_day_problem, data, note_list
         wrong = _wrong_stops(data, step.stops) if step.stops is not None else 0
         if wrong:
-            return BROKEN, f'경유 횟수가 {step.stops}회가 아닌 항공권 {wrong}건 (경유 횟수 필터가 무시됨)', data
+            return BROKEN, f'경유 횟수가 {step.stops}회가 아닌 항공권 {wrong}건 (경유 횟수 필터가 무시됨)', data, note_list
         if count:
-            return OK, f'{count}건', data
-        notes = data.get('notes')
+            return OK, f'{count}건', data, note_list
         if data.get('offers') == [] and isinstance(notes, list) and notes:
             # 상세는 판매처를 모두 뺀 까닭(실시간 가격을 주지 않는 판매처 등)을 notes 로 알리고 offers 를 비워 정상으로 끝날 수 있다
-            return UNKNOWN, f'판매처 운임 0건: {" / ".join(str(note) for note in notes)[:200]}', data
-        return BROKEN, '결과 0건', data
+            return UNKNOWN, f'판매처 운임 0건: {" / ".join(str(note) for note in notes)[:200]}', data, note_list
+        return BROKEN, '결과 0건', data, note_list
     error = _error(done.stderr)
     if error is None:
-        return BROKEN, f'exit {done.returncode}, 에러 JSON 없음', None
+        return BROKEN, f'exit {done.returncode}, 에러 JSON 없음', None, []
     detail = ' '.join(str(part) for part in (error.get('code'), error.get('reason'), error.get('status')) if part)
     message = str(error.get('message') or '').replace('\n', ' ')
-    return (UNKNOWN if _is_unknown(error) else BROKEN), f'{detail}: {message[:200]}', None
+    return (UNKNOWN if _is_unknown(error) else BROKEN), f'{detail}: {message[:200]}', None, []
 
 
 def run_group(name: str) -> dict[str, object]:
@@ -319,18 +372,33 @@ def run_group(name: str) -> dict[str, object]:
         'month': depart.strftime('%Y-%m'),
         'id': '',
         'return_id': '',
+        'next': '',
     }
     steps: list[dict[str, str]] = []
+    next_broken = False
     for step in GROUPS[name]:
         line = ' '.join(step.command)
-        if any(f'{{{key}}}' in step.args and not values[key] for key in ('id', 'return_id')):
-            steps.append({'label': step.label, 'command': line, 'status': UNKNOWN, 'detail': '앞 검색이 결과를 주지 않아 건너뜀'})
+        missing = [key for key in ('id', 'return_id', 'next') if f'{{{key}}}' in step.args and not values[key]]
+        if missing:
+            # 리뷰 수정 (2026-12-25): 꽉 차고 끝났는데 next 가 없으면 응답 형식이 바뀐 고장이라 UNKNOWN 으로 덮지 않고 BROKEN 으로 적는다
+            only_next = missing == ['next'] and bool(values['id'])
+            status = UNKNOWN
+            if only_next and next_broken:
+                status = BROKEN
+                detail = '앞 검색이 --limit 만큼 꽉 찼고 끝났는데 next 를 주지 않음 (이어 받기 값을 만들지 못함: 응답에 검색 번호 __v 나 완료 표시가 없을 수 있음)'
+            elif only_next:
+                detail = '앞 검색이 next 를 주지 않아 건너뜀 (검색이 덜 끝났거나 --limit 만큼 꽉 차지 않음)'
+            else:
+                detail = '앞 검색이 결과를 주지 않아 건너뜀'
+            steps.append({'label': step.label, 'command': line, 'status': status, 'detail': detail})
             continue
-        status, detail, data = _run_step(step, values)
+        status, detail, data, notes = _run_step(step, values)
         if step.command[-1] == 'flights':
             directions = _directions(data) if data else []
             values['id'] = _first_id(directions, 0)
             values['return_id'] = _first_id(directions, 1)
+            values['next'] = _next_token(data) if data else ''
+            next_broken = _next_missing_is_broken(data, notes) if data else False
         steps.append({'label': step.label, 'command': line, 'status': status, 'detail': detail})
     return {'group': name, 'date': _today().isoformat(), 'status': _overall([step['status'] for step in steps]), 'steps': steps}
 

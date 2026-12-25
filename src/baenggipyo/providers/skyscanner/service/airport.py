@@ -5,6 +5,7 @@
 from baenggipyo.core.flight import (
     Airport,
     AirportSearchResult,
+    airport_result,
 )
 from baenggipyo.core.place import (
     pick_place,
@@ -29,6 +30,8 @@ from typing import (
 
 
 KOREA_COUNTRY_ID: str = 'KR'
+# 자동완성이 한 번에 주는 후보 최대 수 (나라 후보 포함). 요청에 개수·페이지 칸이 없고(limit·maxResults·pageSize·page·offset 을 붙여도 무시) 서버가 정한다 (2026-12-19 실측: '산'·'스'·'런던' 모두 10개)
+AUTOSUGGEST_MAX_RESULTS: int = 10
 
 
 def _is_city(place: SkyscannerAutosuggestPlaceModel) -> bool:
@@ -80,7 +83,8 @@ def _nearby(outer: SkyscannerAutosuggestPlaceModel) -> _Candidate | None:
     return _Candidate(place, True, outer.place_name or None, kilometres)
 
 
-def _autosuggest(client: SkyscannerClient, query: str) -> list[_Candidate]:
+def _autosuggest(client: SkyscannerClient, query: str) -> tuple[list[_Candidate], int]:
+    """쓸 수 있는 후보와, 서버가 준 후보 수 (뺀 것 포함)."""
     response = client.run_request_autosuggest_search_search_flight_v1(
         SkyscannerAutosuggestSearchSearchFlightV1RequestParameterModel(query=query)
     )
@@ -103,7 +107,7 @@ def _autosuggest(client: SkyscannerClient, query: str) -> list[_Candidate]:
             continue
         seen.add(key)
         candidates.append(candidate)
-    return candidates
+    return candidates, len(response.root)
 
 
 def _to_airport(candidate: SkyscannerAutosuggestPlaceModel | _Candidate) -> Airport:
@@ -134,13 +138,13 @@ def _to_place(place: SkyscannerAutosuggestPlaceModel) -> SkyscannerPlace:
 
 def search_airports(client: SkyscannerClient, query: str, *, limit: int) -> AirportSearchResult:
     """이름이나 코드로 공항·도시 후보를 찾는다 (요청 1회). 도시의 `airports` 는 스카이스캐너가 주지 않아 null 이다."""
-    airports = [_to_airport(candidate) for candidate in _autosuggest(client, query)][:limit]
-    return AirportSearchResult(query=query, returned=len(airports), airports=airports)
+    candidates, received = _autosuggest(client, query)
+    return airport_result(query, [_to_airport(candidate) for candidate in candidates], limit, received=received, server_max=AUTOSUGGEST_MAX_RESULTS)
 
 
 def _resolve_place(client: SkyscannerClient, text: str) -> SkyscannerPlace:
     # 근처 공항 후보는 사용자가 말한 곳이 아니라 이름 해석에 넣지 않는다 ('부산' 에 울산을 고르면 안 된다)
-    places = [candidate.place for candidate in _autosuggest(client, text.strip()) if not candidate.nearby]
+    places = [candidate.place for candidate in _autosuggest(client, text.strip())[0] if not candidate.nearby]
     return _to_place(pick_place(text, places, _to_airport))
 
 

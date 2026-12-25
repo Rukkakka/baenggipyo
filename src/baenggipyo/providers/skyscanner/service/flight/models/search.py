@@ -11,6 +11,9 @@ from pydantic import (
 from baenggipyo.core.flight import (
     SearchSummary,
 )
+from baenggipyo.core.result import (
+    PageFields,
+)
 from baenggipyo.providers.skyscanner.service.flight.constants import (
     SkyscannerAlliance,
     SkyscannerFlightSort,
@@ -105,7 +108,7 @@ class SkyscannerSearchSummary(SearchSummary):
         return data
 
 
-class SkyscannerFlightSearchResult(BaseModel):
+class SkyscannerFlightSearchResult(PageFields):
     """`search flights` 결과."""
 
     model_config = ConfigDict(
@@ -116,15 +119,7 @@ class SkyscannerFlightSearchResult(BaseModel):
         SkyscannerSearchSummary,
         Field(description='검색 조건')
     ]
-    returned: Annotated[
-        int,
-        Field(description='돌려준 항공권 수')
-    ]
-    itineraries: Annotated[
+    items: Annotated[
         list[SkyscannerItinerary],
         Field(description='항공권')
     ]
-    notes: Annotated[
-        list[str],
-        Field(exclude=True, description='결과 안내')
-    ] = []

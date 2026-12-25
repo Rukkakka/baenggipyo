@@ -8,11 +8,12 @@ from baenggipyo.core.flight import (
     FlightModel,
     TripType,
 )
+from baenggipyo.core.result import PageFields
 
 from typing import Annotated
 
 
-class NaverCalendarResult(FlightModel):
+class NaverCalendarResult(PageFields, FlightModel):
     """`calendar` 결과. 세 모드가 있다: 달 조회(기본), 가는 날을 정한 조회(`--depart`), 전체 기간 조회(`--anytime`).
 
     해당 없는 키를 뺀다: 편도에는 `trip_days`, 가는 날을 정한 조회에는 `month`, 그 밖의 조회에는 `depart_date`.
@@ -44,21 +45,13 @@ class NaverCalendarResult(FlightModel):
     ] = None
     direct: Annotated[
         bool,
-        Field(description='직항만 찾았는지 (--direct). 날마다의 경유 횟수는 days[].stops')
-    ]
-    returned: Annotated[
-        int,
-        Field(description='값이 있는 날 수')
+        Field(description='직항만 찾았는지 (--direct). 날마다의 경유 횟수는 items[].stops')
     ]
     cheapest_days: CheapestDays
-    days: Annotated[
+    items: Annotated[
         list[CalendarDay],
         Field(description='날짜별 최저가 (값이 있는 날만). 달 조회는 날짜 순, 가는 날을 정한 조회는 오는 날 순, 전체 기간은 싼 순')
     ]
-    notes: Annotated[
-        list[str],
-        Field(exclude=True, description='결과 안내')
-    ] = []
 
     def not_applicable_fields(self) -> frozenset[str]:
         omitted: set[str] = set()

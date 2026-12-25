@@ -133,7 +133,7 @@ def test_nearby_airport_candidates_are_shown_but_not_resolved() -> None:
     with client:
         found = {
             query: [(airport.code, airport.type, airport.city, airport.near, airport.distance_km)
-                    for airport in search_airports(client, query, limit=10).airports]
+                    for airport in search_airports(client, query, limit=10).items]
             for query in bodies
         }
         resolved = {query: resolve_places(client, query)[0] for query in bodies}
@@ -214,7 +214,7 @@ def test_search_returns_received_results_when_next_poll_hits_rate_limit(monkeypa
     with client:
         result = search_flights(client, [SkyscannerLeg(origin=incheon, destination=narita, date='2026-11-15')])
     assert len(sent) == 1
-    assert [itinerary.total_price_krw for itinerary in result.itineraries] == [175500]
+    assert [itinerary.total_price_krw for itinerary in result.items] == [175500]
     assert any('요청 제한' in note for note in result.notes)
 
 
@@ -258,7 +258,7 @@ def test_search_drops_itinerary_whose_offers_are_all_unpriced() -> None:
     narita = SkyscannerPlace(code='NRT', type='airport', sky_id='NRT', entity_id='128668889')
     with client:
         result = search_flights(client, [SkyscannerLeg(origin=incheon, destination=narita, date='2026-11-15')])
-    assert [itinerary.id.rsplit('~', 1)[1] for itinerary in result.itineraries] == ['PRICED']
+    assert [itinerary.id.rsplit('~', 1)[1] for itinerary in result.items] == ['PRICED']
     assert any('가격 없음' in note for note in result.notes)
 
 
@@ -495,10 +495,10 @@ def test_explore_puts_unpriced_city_last_with_null_and_direct_drops_it() -> None
         client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
         with client:
             results[direct] = explore(client, origin, direct=direct)
-    assert [(d.city, d.min_price_per_adult_krw) for d in results[False].destinations] == [('오사카', 150000), ('도쿄', 200000), ('마쓰야마', None)]
-    assert results[False].destinations[-1].direct is None
+    assert [(d.city, d.min_price_per_adult_krw) for d in results[False].items] == [('오사카', 150000), ('도쿄', 200000), ('마쓰야마', None)]
+    assert results[False].items[-1].direct is None
     assert any('웹처럼 맨 뒤에 두었습니다' in note for note in results[False].notes)
-    assert [d.city for d in results[True].destinations] == ['오사카', '도쿄']
+    assert [d.city for d in results[True].items] == ['오사카', '도쿄']
     assert any('직항 지표 가격이 없는 도시 1곳은 뺐습니다' in note for note in results[True].notes)
 
 
@@ -519,6 +519,6 @@ def test_explore_limit_cutting_unpriced_cities_says_so_instead_of_putting_them_l
     client.__dict__['_client'] = httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
     with client:
         result = explore(client, origin, limit=2)
-    assert [d.city for d in result.destinations] == ['OSAA', 'TYOA']
+    assert [d.city for d in result.items] == ['OSAA', 'TYOA']
     assert any('맨 뒤라 --limit 에 잘렸습니다' in note for note in result.notes)
     assert not any('웹처럼 맨 뒤에 두었습니다' in note for note in result.notes)

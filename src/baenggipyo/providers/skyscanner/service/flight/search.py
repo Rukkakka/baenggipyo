@@ -13,6 +13,7 @@ from baenggipyo.core.flight import (
     SearchLeg,
 )
 from baenggipyo.core.korean import particle
+from baenggipyo.core.notes import in_parens, limit_max_hint, note
 from baenggipyo.core.schema import built_from_response
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
 from baenggipyo.providers.skyscanner.api.models.response.common import (
@@ -295,11 +296,11 @@ def search_flights(
     )
     notes = []
     if not completed:
-        notes.append(f'{stopped_early(stopped)} 받은 데까지만 보여 줍니다. 더 싼 항공권이 빠졌을 수 있습니다')
+        notes.append(note('일부', f'{stopped_early(stopped)} 받은 데까지만 보여 줍니다. 더 싼 항공권이 빠졌을 수 있습니다'))
     if len(routed) < len(found):
-        notes.append(f'여정 정보가 응답에 없는 항공권 {len(found) - len(routed)}개는 뺐습니다')
+        notes.append(note('제외', f'여정 정보가 응답에 없는 항공권 {len(found) - len(routed)}개는 뺐습니다'))
     if len(priced) < len(routed):
-        notes.append(f'판매처 운임이 모두 가격 없음으로 온 항공권 {len(routed) - len(priced)}개는 뺐습니다')
+        notes.append(note('제외', f'판매처 운임이 모두 가격 없음으로 온 항공권 {len(routed) - len(priced)}개는 뺐습니다'))
     filters = [
         label for label, on in (
             ('직항', conditions.direct),
@@ -313,11 +314,18 @@ def search_flights(
     ]
     # 리뷰 오탐 (2026-12-12): --exclude-layover 에 도시 코드(TYO)를 주면 아무것도 빠지지 않는데 "걸렀습니다" 로 읽힌다는 지적. 남은 수가 받은 수와 같아
     # 빠진 것이 없음이 그대로 보이고, help 가 도시 코드는 아무것도 빼지 않는다고 적었다. 맞는 공항이어도 이 검색에 안 나오는 코드와 출력이 같아 따로 가를 수 없다
-    if filters:
-        notes.append(f"{'·'.join(filters)} 조건은 스카이스캐너가 받지 않아 받은 {len(found)}개에서 걸렀습니다 ({len(matched)}개 남음)")
-    # 조건이 없으면 `_verifiable` 이 늘 참이라 여기 오면 filters 가 있고 바로 위 "걸렀습니다" 안내가 먼저 붙는다
-    if len(verifiable) < len(priced):
-        notes.append(f"{'·'.join(filters)} 여부를 판정할 값(경유 수·소요시간·판매 항공사·동맹·출발 시각·경유 공항)이 응답에 없는 항공권 {len(priced) - len(verifiable)}개도 뺐습니다")
+    # [제외] 는 실제로 뺀 것이 있을 때만이다. 아무것도 빠지지 않았으면 걸렀다는 사실만 [참고] 로 알린다 (리뷰 수정 2026-12-19)
+    # 리뷰 수정 (2026-12-25): 가격 있는 항공권이 있는데 판정할 값이 있는 항공권이 하나도 없으면 0개 확정이 아니라 판정 못 함이다
+    unjudged = bool(priced) and not verifiable
+    if filters and not unjudged:
+        dropped = len(matched) < len(found)
+        notes.append(note('제외' if dropped else '참고', f"{'·'.join(filters)} 조건은 스카이스캐너가 받지 않아 받은 {len(found)}개에서 걸렀습니다 ({len(matched)}개 남음)"))
+    # 조건이 없으면 `_verifiable` 이 늘 참이라 여기 오면 filters 가 있다. 일부만 못 판정했으면 바로 위 "걸렀습니다" 안내가 먼저 붙고,
+    # 모두 못 판정했으면(unjudged) 그 안내 없이 아래 안내 하나만 나간다
+    if unjudged:
+        notes.append(note('제외', f"{'·'.join(filters)} 여부를 판정할 값(경유 수·소요시간·판매 항공사·동맹·출발 시각·경유 공항)이 응답에 없어 받은 항공권 {len(priced)}개를 모두 뺐습니다. 조건에 맞는 항공권이 없다는 뜻이 아닙니다"))
+    elif len(verifiable) < len(priced):
+        notes.append(note('제외', f"{'·'.join(filters)} 여부를 판정할 값(경유 수·소요시간·판매 항공사·동맹·출발 시각·경유 공항)이 응답에 없는 항공권 {len(priced) - len(verifiable)}개도 뺐습니다"))
     # 동맹 목록 키가 없어도 빈 목록과 같이 "그 동맹 항공사가 없다" 로 본다. 웹도 `alliances||[]` 로 둘을 같게 다루고 보일 동맹이 없으면
     # 동맹 칩 줄을 그리지 않는다 (Bootstrap 모듈 11962·FlightsDayView 모듈 20628 `zl`, 2026-12-12 번들. 리뷰 수정 2026-12-15:
     # 전에는 키 없음을 "판정하지 못했습니다" 로 따로 알렸다)
@@ -328,7 +336,7 @@ def search_flights(
         scope = '이 검색 결과에' if completed else '받은 데까지의 결과에는'
         notes.append(f'스카이스캐너 응답의 동맹 목록에 {names}{particle(missing_alliances[-1], "이/가")} 없습니다 ({scope} 그 동맹 항공사가 없습니다)')
     if len(matched) > limit:
-        notes.append(f'조건에 맞는 항공권 {len(matched)}개 중 앞의 {limit}개만 보여 줍니다 (--limit 최대 {MAX_LIMIT})')
+        notes.append(note('일부', f'조건에 맞는 항공권 {len(matched)}개 중 앞의 {limit}개만 보여 줍니다{in_parens(limit_max_hint(limit, MAX_LIMIT))}'))
     if not conditions.only_one_adult:
         notes.append('스카이스캐너는 모든 승객 합계만 주므로 price_per_adult_krw 는 null 입니다')
     summary = SkyscannerSearchSummary(
@@ -360,7 +368,7 @@ def search_flights(
         different = sum(1 for itinerary in shown if _differs_from_search(itinerary, legs))
         check_airports = 'journeys 의 공항 코드를 확인하세요'
         if different:
-            notes.append(f'주변 공항 포함으로 찾아 출발·도착 공항이 검색한 공항과 다른 항공권 {different}개가 섞여 있습니다. {check_airports}')
+            notes.append(note('범위', f'주변 공항 포함으로 찾아 출발·도착 공항이 검색한 공항과 다른 항공권 {different}개가 섞여 있습니다. {check_airports}'))
         # 도시로 검색한 쪽은 그 도시의 공항 목록을 몰라 견줄 기준이 없다. 그 도시 밖 공항이 올 수 있어 알린다
         # (2026-12-12 서울→도쿄 + 주변 공항: 인천→이바라키(IBR)가 왔고, 주변 공항을 끈 같은 검색 앞 50건에는 IBR 이 없었다)
         city_sides = [
@@ -372,8 +380,15 @@ def search_flights(
         if city_sides:
             # 위 안내가 이미 붙었으면 같은 행동 문장을 되풀이하지 않는다
             tail = '' if different else f'. {check_airports}'
-            notes.append(f"{'·'.join(city_sides)}를 도시로 검색해 주변 공항 항공권이 섞였는지 가리지 못합니다 (그 도시 밖의 공항이 올 수 있습니다){tail}")
+            notes.append(note('범위', f"{'·'.join(city_sides)}를 도시로 검색해 주변 공항 항공권이 섞였는지 가리지 못합니다 (그 도시 밖의 공항이 올 수 있습니다){tail}"))
     self_transfers = sum(1 for itinerary in shown if itinerary.self_transfer)
     if self_transfers:
         notes.append(f'self_transfer 가 true 인 항공권 {self_transfers}개는 {SELF_TRANSFER_WARNING}')
-    return SkyscannerFlightSearchResult(search=summary, returned=len(shown), itineraries=shown, notes=notes)
+    return SkyscannerFlightSearchResult(
+        search=summary,
+        total=None if not completed or unjudged else len(matched),
+        limit=limit,
+        has_more=True if not completed or len(matched) > limit else (None if unjudged else False),
+        items=shown,
+        notes=notes,
+    )

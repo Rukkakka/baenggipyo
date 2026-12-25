@@ -89,4 +89,4 @@ def calendar_command(
             month=month_value, trip_days=trip_days, direct=direct,
             depart_date=depart_value, anytime=anytime, limit=limit or CALENDAR_ANYTIME_DEFAULT_LIMIT,
         )
-        emit(result, pretty, notes=result.notes)
+        emit(result, pretty)
