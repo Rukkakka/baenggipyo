@@ -25,12 +25,12 @@ providers/<source>/
     │   ├── models.py     # 여러 기능이 쓰는 결과·조건 모델과 그 모델이 쓰는 타입 별칭·작은 함수
     │   └── <내용>.py     # 내용 이름의 공용 함수 (네이버 response·sellers·search, 스카이스캐너 polling·text. `common.py`·`functions.py` 같은 모음 파일은 두지 않는다)
     ├── airport.py    # 공항·도시 이름과 IATA 코드 해석 (파일 하나로 충분해 폴더 없이 둔다)
-    └── <기능>/        # CLI 명령 묶음 하나 (flight, calendar, explore …)
+    └── <기능>/        # CLI 명령 묶음 하나 (flight, calendar, explore …). 이름이 명령과 다를 수 있다 (기준 1)
         ├── __init__.py   # 모듈 안내 docstring 만 (re-export 없음)
         ├── constants.py  # 그 기능만 쓰는 상수·코드표 (상수가 없으면 두지 않는다)
         ├── models.py     # 그 기능의 결과·조건 모델 (쓰는 명령이 갈리면 `models/` 폴더, 기준 2)
         ├── common.py     # 그 기능 폴더 안의 여러 파일이 같이 쓰는 함수 (필요할 때만)
-        └── <명령·주제>.py  # 명령 하나인 폴더는 명령 이름 (`calendar/calendar.py`), 둘 이상이면 하는 일 이름 (`search.py`·`detail.py`)
+        └── <명령·주제>.py  # 명령 하나인 폴더는 폴더와 같은 이름 (`calendar/calendar.py`), 둘 이상이면 하는 일 이름 (`search.py`·`detail.py`)
 ```
 
 - `dto.py` 를 두지 않는다. 중첩·공통 응답 모델도 `api/models/response/` 에 둔다 (여러 기능이 쓰면 `api/models/response/common.py`).
@@ -44,9 +44,10 @@ providers/<source>/
 
 ### service 모듈을 나누는 기준
 
-1. **기능 하나는 CLI 명령 묶음 하나를 맡는다.** 명령 이름만 알면 고칠 파일을 찾을 수 있게 기능마다 그 이름의 폴더를 두고,
-   폴더 안 파일은 기준 2 의 이름으로 짓는다. `__init__.py` 에는 안내 docstring 만 둔다. 파일 하나로 충분한 모듈(공항 해석 `airport.py`)은
-   폴더 없이 두고, 그 모듈만 쓰는 상수는 그 파일 안에 둔다. 소스별 명령 ↔ 모듈 대응은 각 소스 개발 가이드의 '명령과 요청 흐름' 표에 있다
+1. **기능 하나는 CLI 명령 묶음 하나를 맡는다.** 기능마다 폴더를 두고, 폴더 안 파일은 기준 2 의 이름으로 짓는다.
+   폴더 이름은 대개 명령 이름이지만 다른 것도 있다 (`search destinations` 는 `explore/`, 네이버 `price-trend` 는 `price_graph/`).
+   `__init__.py` 에는 안내 docstring 만 둔다. 파일 하나로 충분한 모듈(공항 해석 `airport.py`)은
+   폴더 없이 두고, 그 모듈만 쓰는 상수는 그 파일 안에 둔다. 명령으로 고칠 파일을 찾을 때는 각 소스 개발 가이드의 '명령과 요청 흐름' 표를 본다
    ([네이버](providers/naver.md#명령과-요청-흐름)·[스카이스캐너](providers/skyscanner.md#명령과-요청-흐름)).
 2. **파일 이름은 내용과 자리로 정한다.**
 
@@ -56,7 +57,7 @@ providers/<source>/
    | `<기능>/common.py` | 그 기능 폴더 안의 여러 파일이 같이 쓰는 함수 |
    | `constants.py` | 상수·코드표·이름표·안내 문구(선택지 `Literal` 별칭 포함). 한 기능만 쓰면 그 폴더의 `constants.py`, 여러 기능이 쓰면 `service/common/constants.py` 한 곳 (같은 값을 두 폴더에 복사하지 않는다). 모델 정의에 쓰는 상수도 여기에 두고 `models` 가 가져다 쓴다 |
    | `models.py`·`models/` | 데이터 모양(결과·조건 모델, 타입 별칭, 모델이 쓰는 작은 함수). 기본은 `models.py` 하나. 폴더 안 명령·주제 파일 둘 이상이 모델을 나눠 쓰면 `models/` 폴더로 하고, 정의를 폴더 안에서 쓰는 파일이 하나면 그 파일과 같은 이름(`models/search.py` ← `search.py`), 둘 이상이거나 그 폴더의 `common.py` 가 쓰면 `models/common.py` 에 둔다. 폴더 밖(CLI·다른 기능)에서 쓰는 것은 세지 않는다. 나눠도 한 파일뿐이면 `models.py` 로 둔다 (폴더로 둔 예: 네이버 `domestic/models/`, 스카이스캐너 `flight/models/`. 한 파일뿐이라 `models.py` 로 둔 예: 네이버 `flight/models.py`, 두 소스 `calendar/models.py`) |
-   | 명령·주제 파일 | 하는 일 이름 (`search.py`·`detail.py`·`fare_rules.py`·`sonar.py`). 명령 하나인 폴더는 명령 이름 (`calendar/calendar.py`) |
+   | 명령·주제 파일 | 하는 일 이름 (`search.py`·`detail.py`·`fare_rules.py`·`sonar.py`). 명령 하나인 폴더는 폴더와 같은 이름 (`calendar/calendar.py`, `explore/explore.py`) |
 
    다른 파일이 부르는 이름은 밑줄을 떼 공개한다. 리터럴과 그 조합, 표준 라이브러리·`core`·api 모델 타입으로 만든 값(`re.compile(...)`, `frozenset(...)`)은
    `constants.py` 로 간다. 값 안에 함수를 담은 표나 service 의 함수·모델로 만드는 값은 쓰는 파일에 두고 바로 위에 이유 주석을 단다.

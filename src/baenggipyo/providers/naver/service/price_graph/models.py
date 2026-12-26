@@ -1,4 +1,4 @@
-"""가격 변동 결과 모델 (`price-history`)."""
+"""가격 변동 결과 모델 (`price-trend`)."""
 
 from pydantic import Field
 
@@ -26,7 +26,7 @@ class NaverPriceHistoryDay(FlightModel):
 
 
 class NaverPriceHistoryResult(PageFields, FlightModel):
-    """`price-history` 결과. 편도에는 오는 날이 없어 `return_date` 키를 뺀다 (해당 없음)."""
+    """`price-trend` 결과. 편도에는 오는 날이 없어 `return_date` 키를 뺀다 (해당 없음)."""
 
     origin: Annotated[
         str,

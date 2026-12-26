@@ -1,4 +1,4 @@
-"""네이버 `explore`: 목적지별 최저가 명령."""
+"""네이버 `search destinations`: 목적지별 최저가 명령."""
 
 import typer
 
@@ -13,10 +13,8 @@ from baenggipyo.cli.common.output import (
     emit,
     handle_errors,
 )
-from baenggipyo.cli.naver.common import (
-    SOURCE,
-    app,
-)
+from baenggipyo.cli.naver.common import SOURCE
+from baenggipyo.cli.naver.search.common import search_app
 from baenggipyo.providers.naver.api.client import NaverClient
 from baenggipyo.providers.naver.service.airport import (
     resolve_locations,
@@ -30,8 +28,8 @@ from baenggipyo.providers.naver.service.explore.explore import explore
 from typing import Annotated
 
 
-@app.command('explore')
-def explore_command(
+@search_app.command('destinations')
+def destinations_command(
     origin: Annotated[
         str,
         typer.Argument(help='출발 IATA 공항·도시 코드 또는 이름 (예: SEL, ICN)')
@@ -58,7 +56,7 @@ def explore_command(
     기본 범위, 여러 달)에서 가장 싼 하루다.
     목적지마다 최저가 항공편의 출발 공항(origin_airport)·항공사 코드(airline_codes)·경유 횟수(stops)·한 방향 소요시간(duration_minutes)을 붙인다.
 
-    예: baenggipyo naver explore SEL --month 2026-11 --trip-days 4 --country JP
+    예: baenggipyo naver search destinations SEL --month 2026-11 --trip-days 4 --country JP
     """
     month_value = parse_month(month, '--month') if month is not None else None
     countries = parse_countries(country)

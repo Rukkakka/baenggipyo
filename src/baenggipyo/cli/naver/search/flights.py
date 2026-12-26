@@ -86,21 +86,21 @@ NaverCabinOption = Annotated[
 StopsOption = Annotated[
     list[str] | None,
     typer.Option(
-        '--stops',
-        help='경유 횟수만: 0(직항), 1(1회), 2(2회 이상). 반복하거나 쉼표로 구분 (예: --stops 0,1). 한 구간 안에서 갈아타지 않고 내렸다 뜨는 경유도 센다. 국제선만',
+        '--stop',
+        help='경유 횟수만: 0(직항), 1(1회), 2(2회 이상). 반복하거나 쉼표로 구분 (예: --stop 0,1). 한 구간 안에서 갈아타지 않고 내렸다 뜨는 경유도 센다. 국제선만',
     ),
 ]
 MaxDurationOption = Annotated[
     float | None,
     typer.Option(
-        '--max-duration',
+        '--duration-max',
         min=MAX_DURATION_MIN_HOURS,
         max=MAX_DURATION_MAX_HOURS,
         help=f'구간마다 소요시간 상한 (시간, {MAX_DURATION_MIN_HOURS:g}~{MAX_DURATION_MAX_HOURS:g}, 경유 대기 포함. 예: 10, 10.5). 왕복이면 가는 편·오는 편 각각에 건다. 국제선만',
     ),
 ]
-MinPriceOption = Annotated[int | None, typer.Option('--min-price', min=0, help='성인 1인 가격 하한 (원). 국제선만')]
-MaxPriceOption = Annotated[int | None, typer.Option('--max-price', min=0, help='성인 1인 가격 상한 (원). 국제선만')]
+MinPriceOption = Annotated[int | None, typer.Option('--price-min', min=0, help='성인 1인 가격 하한 (원). 국제선만')]
+MaxPriceOption = Annotated[int | None, typer.Option('--price-max', min=0, help='성인 1인 가격 상한 (원). 국제선만')]
 SameAirlineOption = Annotated[
     bool,
     typer.Option(
@@ -175,10 +175,10 @@ def _domestic_unsupported(
     """국내선 검색에 쓸 수 없는 국제선 전용 옵션 중 사용자가 준 것 (옵션 표 순서, 오는 편 정렬은 값까지 맨 뒤)."""
     given = [
         name for name, used in (
-            ('--stops', bool(stop_counts)),
-            ('--max-duration', max_duration is not None),
-            ('--min-price', min_price is not None),
-            ('--max-price', max_price is not None),
+            ('--stop', bool(stop_counts)),
+            ('--duration-max', max_duration is not None),
+            ('--price-min', min_price is not None),
+            ('--price-max', max_price is not None),
             ('--same-airline', same_airline),
             ('--desc', desc),
         ) if used
@@ -225,7 +225,7 @@ def search_flights_command(
     뒤 가격이고 할인 전 정가는 regular_* (--full) 로 준다. 특정 카드로만 받는 더 싼 가격은 --card 를 줄 때만 card_discount_* 로 따로
     준다. 국내선 왕복(김포↔제주 등)은 결과 모양이 다르다: items 대신 가는 편·오는 편
     목록(legs[])에서 하나씩 고른다. 국내선 다구간과 국내·국제가 섞인 노선은 찾지 않는다.
-    --stops·--max-duration·--min-price·--max-price·--same-airline 은 네이버 서버가 거르는 국제선 조건이다.
+    --stop·--duration-max·--price-min·--price-max·--same-airline 은 네이버 서버가 거르는 국제선 조건이다.
 
     예: baenggipyo naver search flights ICN NRT --depart 2026-11-15 --return 2026-11-20
     """
@@ -237,7 +237,7 @@ def search_flights_command(
     sort_by = one_of(sort, FLIGHT_SORTS, '--sort', SORT_ALIASES) if sort is not None else None
     stop_counts = parse_stop_counts(stops, direct=direct)
     if min_price is not None and max_price is not None and min_price > max_price:
-        raise typer.BadParameter('--min-price 가 --max-price 보다 큽니다', param_hint='--min-price')
+        raise typer.BadParameter('--price-min 이 --price-max 보다 큽니다', param_hint='--price-min')
     max_duration_minutes = parse_max_duration_minutes(max_duration)
     if desc and sort_by == '합계':
         raise typer.BadParameter('--desc 는 --sort 합계 와 함께 쓸 수 없습니다', param_hint='--desc')
@@ -264,7 +264,7 @@ def search_flights_command(
                 raise BaenggipyoError(
                     code='INVALID_ARGUMENT',
                     message=f'국내선 검색에는 쓸 수 없는 옵션입니다: {", ".join(unsupported)}',
-                    hint='--stops·--max-duration·--min-price·--max-price·--same-airline·--desc 와 오는 편 정렬(--sort 오는편출발시각·오는편소요시간)은 국제선에만 겁니다. 이 옵션을 빼고 다시 부르세요',
+                    hint='--stop·--duration-max·--price-min·--price-max·--same-airline·--desc 와 오는 편 정렬(--sort 오는편출발시각·오는편소요시간)은 국제선에만 겁니다. 이 옵션을 빼고 다시 부르세요',
                 )
             # 웹 국내선 기본은 좌석 전체·출발시각순이다 (국제선은 일반석·가격순). 고르지 않은 값은 소스 웹 기본을 따른다
             if cabin is None:

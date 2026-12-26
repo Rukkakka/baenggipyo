@@ -81,11 +81,11 @@ SkyscannerSortOption = Annotated[
 ]
 StopsOption = Annotated[
     list[str] | None,
-    typer.Option('--stops', help='경유 횟수만: 0(직항), 1(1회), 2(2회 이상). 반복하거나 쉼표로 구분 (예: --stops 0,1). 왕복·다구간은 경유가 가장 많은 구간으로 가린다 (웹 경유 필터와 같다)')
+    typer.Option('--stop', help='경유 횟수만: 0(직항), 1(1회), 2(2회 이상). 반복하거나 쉼표로 구분 (예: --stop 0,1). 왕복·다구간은 경유가 가장 많은 구간으로 가린다 (웹 경유 필터와 같다)')
 ]
 MaxDurationOption = Annotated[
     float | None,
-    typer.Option('--max-duration', min=MAX_DURATION_MIN_HOURS, max=MAX_DURATION_MAX_HOURS, help=f'구간마다 소요시간 상한 (시간, {MAX_DURATION_MIN_HOURS:g}~{MAX_DURATION_MAX_HOURS:g}, 경유 대기 포함. 예: 10, 10.5). 왕복이면 가는 편·오는 편 각각에, 다구간은 모든 구간 합계에 건다 (웹과 같다)')
+    typer.Option('--duration-max', min=MAX_DURATION_MIN_HOURS, max=MAX_DURATION_MAX_HOURS, help=f'구간마다 소요시간 상한 (시간, {MAX_DURATION_MIN_HOURS:g}~{MAX_DURATION_MAX_HOURS:g}, 경유 대기 포함. 예: 10, 10.5). 왕복이면 가는 편·오는 편 각각에, 다구간은 모든 구간 합계에 건다 (웹과 같다)')
 ]
 AllianceOption = Annotated[
     list[str] | None,

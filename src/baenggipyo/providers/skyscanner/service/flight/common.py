@@ -212,7 +212,7 @@ def cheapest_option(result: SkyscannerItineraryModel) -> SkyscannerPricingOption
 def search_url(legs: list[SkyscannerLeg], conditions: SkyscannerFlightConditions, sort: SkyscannerFlightSort | None = None) -> str:
     """검색 조건의 사이트 결과 페이지 주소. `search.url` 과 항공권 `url` 이 같은 값이다.
 
-    `sort` 를 주면 웹도 같은 순서로 열고, 직항만(`--direct`·`--stops 0`)이면 웹이 경유 필터를 직항만 켠 채로 연다.
+    `sort` 를 주면 웹도 같은 순서로 열고, 직항만(`--direct`·`--stop 0`)이면 웹이 경유 필터를 직항만 켠 채로 연다.
     """
     return results_url(
         legs,

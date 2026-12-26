@@ -40,7 +40,7 @@ class Step:
             `next`, 국내선 왕복은 첫 `legs[].next`)를 채운다.
         hours: `--depart-time`·`--return-time` 으로 건 출발 시각대 (시작 시, 끝 시). 차례로 첫·둘째 구간이고, 결과가 모두 그 안이어야 정상이다.
         same_day: 같은 날 왕복이면 안내(notes)가 알린 기준 시각(가는 편 전체 중 가장 이른 도착)이 있고, 오는 편이 모두 그 뒤에 떠나야 정상이다.
-        stops: `--stops` 로 건 경유 횟수. 결과의 모든 여정이 그 횟수여야 정상이다.
+        stops: `--stop` 으로 건 경유 횟수. 결과의 모든 여정이 그 횟수여야 정상이다.
     """
 
     label: str
@@ -94,17 +94,17 @@ GROUPS: dict[str, tuple[Step, ...]] = {
         # 경유 횟수도 네이버 서버 필터다 (filter.viaCount). 키가 바뀌어 무시되면 가격순 앞의 직항이 그대로 나와 위 검색으로는 모른다.
         # 새 서버 필터(소요시간·가격대·같은 항공사) 가운데 결과로 가장 또렷이 가려지는 하나만 부른다
         Step('국제선 검색 1회 경유만 인천→도쿄', ('naver', 'search', 'flights'),
-             ('ICN', 'NRT', '--depart', '{depart}', '--stops', '1', '--limit', '5', '--brief'), stops=1),
+             ('ICN', 'NRT', '--depart', '{depart}', '--stop', '1', '--limit', '5', '--brief'), stops=1),
         # 네이버 어디든지는 국제선 목적지만 준다
-        Step('어디든지 인천 출발', ('naver', 'explore'), ('ICN', '--limit', '5')),
+        Step('어디든지 인천 출발', ('naver', 'search', 'destinations'), ('ICN', '--limit', '5')),
         # 가격 변동은 국제선 편도·왕복만 준다. 인기 노선이라 지난 60일 기록이 늘 있다
-        Step('국제선 가격 변동 인천→도쿄', ('naver', 'price-history'), ('ICN', 'NRT', '--depart', '{depart}')),
+        Step('국제선 가격 변동 인천→도쿄', ('naver', 'price-trend'), ('ICN', 'NRT', '--depart', '{depart}')),
     ),
     'skyscanner-international': (
         Step('공항 찾기', ('skyscanner', 'search', 'airports'), ('인천',)),
         Step('국제선 달력 인천→후쿠오카', ('skyscanner', 'calendar'), ('ICN', 'FUK', '--month', '{month}')),
         # 스카이스캐너 어디든지는 국내·국제 도시가 함께 나온다
-        Step('어디든지 인천 출발', ('skyscanner', 'explore'), ('ICN', '--limit', '5')),
+        Step('어디든지 인천 출발', ('skyscanner', 'search', 'destinations'), ('ICN', '--limit', '5')),
         # 스카이스캐너가 고른 도시의 지표 가격과 평소 가격. 출발지와 달만 받아 국내선·국제선으로 나뉘지 않는다
         Step('평소보다 싼 도시 인천 출발', ('skyscanner', 'deals'), ('ICN', '--month', '{month}')),
         Step('국제선 검색 인천→후쿠오카', ('skyscanner', 'search', 'flights'), ('ICN', 'FUK', *SEARCH)),

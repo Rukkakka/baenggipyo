@@ -10,7 +10,7 @@
 - 출발·도착은 IATA 코드(`ICN`, 도시 `TYO`)나 한글 이름(`도쿄`)으로 바로 넣는다. `search airports` 를 먼저 부르지 않는다. 도시 코드는 그 도시의 모든 공항을 찾는다. 대문자 4글자(`CJUA`, `RKSI`, `JEJU`)는 받지 않는다.
 - 값이 없을 때: **키 없음** = 해당 없음, **`null`** = 모름 (0·없음이 아니다), **`[]`** = 비어 있음. `baggage_included` 가 `null` 이면 "수하물 미포함"이라고 말하지 않는다.
 - 결과는 `{"notes": [...], "result": {...}}` 하나다. 맨 위 `notes` 는 안내가 없어도 `[]` 로 늘 있고 꼭 읽는다. 일부만 돌려줬는지, 검색이 덜 끝났는지, 뺀 항공권이 있는지를 알려 준다. 안내는 태그로 시작한다: `[일부]` 같은 조건으로 더 있을 수 있다, `[범위]` 찾은 범위가 요청과 다르다(주변 공항·다른 공항으로 돌아옴), `[제외]` 받은 것 중 뺀 것이 있다, `[실패]` 덤 조회가 실패했다, `[참고]` 그 밖.
-- 목록 결과(`search airports`·`search flights`·`calendar`·`explore`·`price-history`·`deals`)는 `result.items` 에 항목이 있고 그 앞에 페이지 칸이 있다. `has_more` 가 `true` 면 같은 조건으로 더 있을 수 있고(`[일부]` 안내), `null` 은 모름이다. `total` 이 `null` 이면 전체 수를 모른다. `next` 는 네이버 `search flights` 가 꽉 찼을 때만 값이 있고 나머지는 늘 `null` 이다.
+- 목록 결과(`search airports`·`search flights`·`calendar`·`search destinations`·`price-trend`·`deals`)는 `result.items` 에 항목이 있고 그 앞에 페이지 칸이 있다. `has_more` 가 `true` 면 같은 조건으로 더 있을 수 있고(`[일부]` 안내), `null` 은 모름이다. `total` 이 `null` 이면 전체 수를 모른다. `next` 는 네이버 `search flights` 가 꽉 찼을 때만 값이 있고 나머지는 늘 `null` 이다.
 - 목록은 `--limit` 만큼의 일부다. "직항이 없다"·"그 항공사 편이 없다"처럼 없다고 말하려면 그 조건(`--direct`·`--airline`)으로 찾아 확인한다.
 - 가격은 조회 시점 값이라 예약 단계에서 바뀔 수 있다고 알린다. baenggipyo 는 예약·결제를 하지 않으니 결과의 `url` 로 안내한다.
 - `id` 는 받은 그대로 같은 소스의 `flight` 에 넣는다. 소스끼리 통하지 않는다.
@@ -24,14 +24,14 @@
 - 편도·왕복: `<소스> search flights <출발> <도착> --depart YYYY-MM-DD [--return YYYY-MM-DD]`. 다구간은 `--leg ICN-NRT-2026-11-01 --leg KIX-ICN-2026-11-05`
 - 판매처별 가격·예약 링크: `<소스> flight <id>`
 - 날짜별 최저가(추정가): `<소스> calendar <출발> <도착> --month YYYY-MM` (왕복은 네이버 `--trip-days N`)
-- 목적지 미정(어디든지, 추정가): `<소스> explore <출발> --month YYYY-MM`
-- 가격 변동(지난 60일, 네이버 국제선만): `naver price-history <출발> <도착> --depart YYYY-MM-DD [--return YYYY-MM-DD]`
+- 목적지 미정(어디든지, 추정가): `<소스> search destinations <출발> --month YYYY-MM`
+- 가격 변동(지난 60일, 네이버 국제선만): `naver price-trend <출발> <도착> --depart YYYY-MM-DD [--return YYYY-MM-DD]`
 - 평소보다 싼 도시(추정가, 스카이스캐너만): `skyscanner deals <출발> --month YYYY-MM`
 - 공항 후보: `<소스> search airports <이름>` (후보를 사용자에게 보여 줄 때만)
 - 요청 제한 상태: `baenggipyo limits` (요청 없음)
 - 처음 한 번(업데이트한 뒤에도 한 번): `baenggipyo install-browser`. 요청에 쓰는 Chromium 을 받는다 (수백 MB). 안 했으면 조회가 `BROWSER_UNAVAILABLE` 로 멈춘다. 조회 명령은 브라우저를 띄우느라 몇 초 더 걸린다
 
-날짜가 미정이면 `calendar`, 목적지가 미정이면 `explore` 로 고른 뒤 `search flights` → `flight <id>` 로 간다. `calendar`·`explore` 가격은 최근 검색에서 모은 추정가라 `search flights` 로 실제 가격을 확인한다. 이 가격(`min_price_per_adult_krw`)은 성인 1명 기준이고 왕복이면 왕복 합계다. 가장 싼 좌석 하나의 값이라 여러 명이면 같은 가격 좌석이 모자라 성인 수를 곱한 값보다 비쌀 수 있다. 곱한 값은 어림값이라고만 말하고, 실제 총액은 `search flights --adults N`(소아·유아도 넣어)으로 확인한다.
+날짜가 미정이면 `calendar`, 목적지가 미정이면 `search destinations` 로 고른 뒤 `search flights` → `flight <id>` 로 간다. `calendar`·`search destinations` 가격은 최근 검색에서 모은 추정가라 `search flights` 로 실제 가격을 확인한다. 이 가격(`min_price_per_adult_krw`)은 성인 1명 기준이고 왕복이면 왕복 합계다. 가장 싼 좌석 하나의 값이라 여러 명이면 같은 가격 좌석이 모자라 성인 수를 곱한 값보다 비쌀 수 있다. 곱한 값은 어림값이라고만 말하고, 실제 총액은 `search flights --adults N`(소아·유아도 넣어)으로 확인한다.
 
 ## 응답 줄이기
 
@@ -80,11 +80,11 @@
 - 국제선 `flight` 의 판매처 운임에는 `same_day_free_cancel: true`(네이버가 "결제당일 무료취소" 로 표시, 국내선도. 키가 없으면 표시가 없다는 뜻이지 안 된다는 뜻이 아니다)와 `fare_rules`(판매처가 알린 위탁·기내 수하물·환불·변경 조건, 판매처가 줄 때만 키가 있다. `null` 은 판매처가 확인하지 않은 것이라 가능·불가로 말하지 않는다)가 붙는다. `fare_rules` 조회로 `flight` 요청이 많아야 출력 운임 수(`--limit`)만큼 늘고, 실패하면 그 운임만 `fare_rules` 없이 나오며 `notes` 로 알린다.
 - 도시 왕복(`SEL`→`TYO` 등) `search flights` 에는 갈 때 내린 공항과 다른 공항에서 돌아오거나 처음 떠난 공항과 다른 공항으로 돌아오는 항공권이 섞일 수 있다 (`notes` 로 알린다). 사용자에게 보여 줄 때 `journeys` 의 공항 코드를 확인한다.
 - `--trip-days` 는 가는 날과 오는 날을 모두 센다 (3박 4일 = 4).
-- `search flights`·`flight` 여정의 `stops` 는 갈아타지 않고 중간 공항에 내렸다 뜨는 경유(구간의 `technical_stops`)도 센다. 웹 "경유 N" 과 같다. 다만 `--direct` 는 웹 "직항만" 처럼 그런 편도 직항(`stops: 0`)으로 주니, 내렸다 뜨는 편까지 빼려면 `--stops 0` 을 쓴다. `calendar`·`explore` 의 `stops` 는 그런 경유를 세지 않아 더 적을 수 있다.
-- 국제선 `search flights` 만 `--stops`·`--max-duration`·`--min-price`·`--max-price`·`--same-airline`·`--desc`·오는 편 정렬(`--sort 오는편출발시각`)이 된다. 국내선에 주면 `INVALID_ARGUMENT` 다. `--max-price` 를 걸면 네이버가 상한을 넘는 판매처 운임을 빼 `seller_count` 가 상한 안의 판매처 수다 (모든 판매처는 `flight`). `tags` 는 웹 배지이고, `flight` 의 `overseas_seller: true` 는 웹이 "해외업체" 로 표시하는 판매처다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#2-search-flights--항공권-찾기)
+- `search flights`·`flight` 여정의 `stops` 는 갈아타지 않고 중간 공항에 내렸다 뜨는 경유(구간의 `technical_stops`)도 센다. 웹 "경유 N" 과 같다. 다만 `--direct` 는 웹 "직항만" 처럼 그런 편도 직항(`stops: 0`)으로 주니, 내렸다 뜨는 편까지 빼려면 `--stop 0` 을 쓴다. `calendar`·`search destinations` 의 `stops` 는 그런 경유를 세지 않아 더 적을 수 있다.
+- 국제선 `search flights` 만 `--stop`·`--duration-max`·`--price-min`·`--price-max`·`--same-airline`·`--desc`·오는 편 정렬(`--sort 오는편출발시각`)이 된다. 국내선에 주면 `INVALID_ARGUMENT` 다. `--price-max` 를 걸면 네이버가 상한을 넘는 판매처 운임을 빼 `seller_count` 가 상한 안의 판매처 수다 (모든 판매처는 `flight`). `tags` 는 웹 배지이고, `flight` 의 `overseas_seller: true` 는 웹이 "해외업체" 로 표시하는 판매처다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#2-search-flights--항공권-찾기)
 - `calendar --depart YYYY-MM-DD` 는 가는 날이 정해졌을 때 오는 날별 왕복 최저가, `--anytime` 은 달이 미정일 때 약 1년 중 싼 순이다. 날마다 `airline_codes`·`stops` 가 붙는다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#4-calendar--날짜별-최저가)
-- `price-history` 의 `items[].date` 는 여행 날짜가 아니라 그 일정을 검색한 날이고, 값은 그날의 최저가라 지금 살 수 있는 가격이 아니다. 지금 가격은 `search flights` 로 보고 평소보다 싼지 견줄 때만 쓴다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#6-price-history--가격-변동)
-- `explore` 는 나라가 정해졌으면 `--country JP` 로 거른다 (ISO 코드라 영국은 `GB`). 목적지마다 날짜는 그 달(`--month` 가 없으면 여러 달)에서 가장 싼 하루라, 기간이 정해졌으면 `--month` 를 주고, 기간이 그 달 일부("12월 둘째 주")면 날짜가 기간 밖인 목적지도 빼지 말고 `calendar` 로 그 기간 가격을 본다.
+- `price-trend` 의 `items[].date` 는 여행 날짜가 아니라 그 일정을 검색한 날이고, 값은 그날의 최저가라 지금 살 수 있는 가격이 아니다. 지금 가격은 `search flights` 로 보고 평소보다 싼지 견줄 때만 쓴다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/naver.md#6-price-trend--가격-변동)
+- `search destinations` 는 나라가 정해졌으면 `--country JP` 로 거른다 (ISO 코드라 영국은 `GB`). 목적지마다 날짜는 그 달(`--month` 가 없으면 여러 달)에서 가장 싼 하루라, 기간이 정해졌으면 `--month` 를 주고, 기간이 그 달 일부("12월 둘째 주")면 날짜가 기간 밖인 목적지도 빼지 말고 `calendar` 로 그 기간 가격을 본다.
 
 ## 스카이스캐너
 
@@ -93,14 +93,14 @@
 - 성인은 8명까지다 (네이버는 9명). `search airports` 결과에 `near` 가 있는 후보는 검색한 장소가 아니라 그 근처 공항이다 (예: '부산' 의 울산. `near: null` 이면 근처 공항인데 기준 장소 이름을 모르는 것이다). 금액은 웹처럼 올림한 원 정수다.
 - **봇 차단으로 몇 시간씩 막힐 수 있다.** 막히면 `RATE_LIMITED`(`reason: blocked`·`cooldown`), 분당 상한 때문에 60초 넘게 기다려야 하면 `RATE_LIMITED`(`reason: budget`)다. 어느 쪽이든 기다리지 말고 네이버로 같은 조회를 한다. 사이트 첫 화면 자체가 막혀도 같은 `RATE_LIMITED`(`reason: blocked`)다. 네이버로 안 되는 것(국내선 다구간, 국내·국제가 섞인 노선)이나 비교가 꼭 필요할 때만 부른다. 검색 한 번에 4~7회 들고, 첫 화면 준비에 명령마다 몇 초(이어 쓸 때 실측 6~7초) 들고, 사이트가 느리면 1분 남짓 든다.
 - 가격은 **모든 승객 합계**뿐이라 성인이 2명 이상이면 `price_per_adult_krw` 가 null 이다. 나눠서 1인 요금이라고 말하지 않는다.
-- 직항·경유 횟수(`--stops`)·소요시간(`--max-duration`)·항공사·동맹(`--alliance`)·경유 공항 제외(`--exclude-layover`) 조건과 정렬은 받은 결과에서 baenggipyo 가 하고, `search.total_count` 는 거르기 전 수다. 국내선 왕복은 결과가 수천 건이라 느리다.
+- 직항·경유 횟수(`--stop`)·소요시간(`--duration-max`)·항공사·동맹(`--alliance`)·경유 공항 제외(`--exclude-layover`) 조건과 정렬은 받은 결과에서 baenggipyo 가 하고, `search.total_count` 는 거르기 전 수다. 국내선 왕복은 결과가 수천 건이라 느리다.
 - 기본 정렬은 가격순이고 웹 결과 화면과 같은 순서는 `--sort 추천` 이다. `search.min_prices_by_stops` 는 스카이스캐너가 준 경유 횟수별 최저가(모든 승객 합계, 조건을 걸기 전 기준)라 "직항 최저가가 얼마냐" 에 바로 쓴다. 검색이 덜 끝났으면 받은 데까지만 센 값이라 `null` 이다. `url` 에는 정렬과 직항만 담겨 다른 필터는 링크에서 빠진다.
 - `flight <id>` 는 같은 조건으로 다시 검색해 찾고, 판매처 가격은 웹 상세 화면과 같은 값이라 `search flights` 의 가격·`seller_count` 와 다를 수 있다. 사용자에게는 `flight` 값을 말한다. `flight` 의 대표 가격은 웹 맨 윗줄 가격이라 `offers` 의 최저가보다 비쌀 수 있으니, 최저가는 `offers` 에서 고른다. 한 번에 3~11회 들어 꼭 필요한 항공권만 연다.
 - `self_transfer: true` 는 표를 따로 사서 갈아타는 셀프 환승이다. 연결편을 놓쳐도 보호받지 못하고 짐을 다시 부쳐야 할 수 있으니, 일반 경유편처럼 말하지 말고 이 위험을 함께 알린다. `self_transfer` 키가 없으면 셀프 환승이 아니다 (`null` 은 모름).
-- `calendar` 는 편도만 된다. `explore` 는 목적지 IATA 코드를 주지 않고(`code: null`) `sky_code`(`CJUA`)는 검색에 쓸 수 없으니 `city` 이름으로 찾는다. `explore` 가격은 그 기간 어느 날의 최저가라 편도면 `calendar`(그 달 `--month`)로 그날을 찾은 뒤 `search flights` 하고, 왕복이나 `--direct` 면 그 기간 날짜로 `search flights` 한다 (`calendar` 는 편도만, 직항 거르기 없음). `min_price_per_adult_krw` 가 `null` 인 도시는 가격을 모르는 곳이니(맨 뒤에 온다) 싸다고도 비싸다고도 말하지 않는다.
-- `deals` 는 스카이스캐너가 고른 도시만 싼 순으로 세운 것이라 가장 싼 도시가 빠질 수 있고(더 많은 도시(출발지마다 최대 약 200곳)의 최저가는 같은 달 `--month` 를 준 `explore`, 왕복은 `--round-trip`, 직항은 `--direct` 도) 날짜가 없다. 값(`indicative_price_per_adult_krw`)은 지표 가격이지 그 달 최저가가 아니다. 고른 도시는 `explore` 처럼 날짜를 찾는다. `cheaper_than_usual_per_adult_krw` 는 평소보다 쌀 때만 있다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#6-deals--평소보다-싼-도시)
+- `calendar` 는 편도만 된다. `search destinations` 는 목적지 IATA 코드를 주지 않고(`code: null`) `sky_code`(`CJUA`)는 검색에 쓸 수 없으니 `city` 이름으로 찾는다. `search destinations` 가격은 그 기간 어느 날의 최저가라 편도면 `calendar`(그 달 `--month`)로 그날을 찾은 뒤 `search flights` 하고, 왕복이나 `--direct` 면 그 기간 날짜로 `search flights` 한다 (`calendar` 는 편도만, 직항 거르기 없음). `min_price_per_adult_krw` 가 `null` 인 도시는 가격을 모르는 곳이니(맨 뒤에 온다) 싸다고도 비싸다고도 말하지 않는다.
+- `deals` 는 스카이스캐너가 고른 도시만 싼 순으로 세운 것이라 가장 싼 도시가 빠질 수 있고(더 많은 도시(출발지마다 최대 약 200곳)의 최저가는 같은 달 `--month` 를 준 `search destinations`, 왕복은 `--round-trip`, 직항은 `--direct` 도) 날짜가 없다. 값(`indicative_price_per_adult_krw`)은 지표 가격이지 그 달 최저가가 아니다. 고른 도시는 `search destinations` 처럼 날짜를 찾는다. `cheaper_than_usual_per_adult_krw` 는 평소보다 쌀 때만 있다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#6-deals--평소보다-싼-도시)
 - 12~17세 아이는 `--child-age 15` 처럼 나이로 준다 (`--adults` 에 넣으면 조금 비싸게, `--children` 에 넣으면 8세 요금으로 나온다). [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#2-search-flights--항공권-찾기)
 - `--nearby-origin`·`--nearby-destination` 을 켜면 `journeys` 의 공항이 입력과 다를 수 있으니 사용자에게 보여 줄 때 공항 코드를 확인한다 (편도·왕복만).
-- `explore` 는 출발지마다 도시가 최대 약 200곳까지만 온다 (꽉 차면 `[일부]` 안내). 목록에 없는 도시나 조건으로 0곳이 된 지역도 항공권이 없다는 뜻이 아니니 `search flights` 로 그 도시를 직접 찾는다. `explore` 는 `--theme`(여러 개면 모두에 드는 도시)·`--continent`(여러 개면 하나에 드는 도시)·`--max-price` 로 거르고 도시마다 `continent`·`themes` 가 있다. `themes` 는 `[]` 가 테마 없음, `null` 이 모름이다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#5-explore--어디든지)
+- `search destinations` 는 출발지마다 도시가 최대 약 200곳까지만 온다 (꽉 차면 `[일부]` 안내). 목록에 없는 도시나 조건으로 0곳이 된 지역도 항공권이 없다는 뜻이 아니니 `search flights` 로 그 도시를 직접 찾는다. `search destinations` 는 `--theme`(여러 개면 모두에 드는 도시)·`--continent`(여러 개면 하나에 드는 도시)·`--price-max` 로 거르고 도시마다 `continent`·`themes` 가 있다. `themes` 는 `[]` 가 테마 없음, `null` 이 모름이다. [자세히](https://github.com/Rukkakka/baenggipyo/blob/main/docs/skyscanner.md#5-search-destinations--어디든지)
 - `flight` 의 구간마다 `aircraft`(기종)와 `amenities`(좌석 배열·간격·기내식·와이파이·엔터테인먼트·전원)가 있다. 스카이스캐너가 유료·포함으로 알려 주지 않은 값은 `null` 이고, 없는지 모르는지는 가리지 않는다. `search flights` 에는 `amenities` 가 없다.
 - `flight` 의 `seller_rating` 은 스카이스캐너가 주는 판매처 평점(0~5)이고 평점이나 후기가 없으면 `null` 이다. `calendar` 의 `price_level`(`낮음`·`보통`·`높음`)은 스카이스캐너가 날짜마다 매긴 등급이다.

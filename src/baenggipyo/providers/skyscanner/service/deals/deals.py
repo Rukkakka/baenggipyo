@@ -38,16 +38,16 @@ from baenggipyo.providers.skyscanner.service.deals.models import (
 
 
 def _explore_phrase(round_trip: bool, direct: bool, month: str) -> str:
-    """같은 기준의 `explore` 를 가리키는 말.
+    """같은 기준의 `search destinations` 를 가리키는 말.
 
-    `deals` 는 기본이 왕복이고 `explore` 는 기본이 편도라 왕복이면 `--round-trip` 을, 직항만이면 `--direct` 를 함께 알린다. `deals` 는 늘 한 달을
-    보고 `explore` 는 `--month` 를 주지 않으면 언제든(약 1년)이라 달도 함께 알린다. 조사를 고르지 않게 옵션은 "옵션으로" 앞에 둔다.
+    `deals` 는 기본이 왕복이고 `search destinations` 는 기본이 편도라 왕복이면 `--round-trip` 을, 직항만이면 `--direct` 를 함께 알린다. `deals` 는 늘 한 달을
+    보고 `search destinations` 는 `--month` 를 주지 않으면 언제든(약 1년)이라 달도 함께 알린다. 조사를 고르지 않게 옵션은 "옵션으로" 앞에 둔다.
     """
     flags = ['--round-trip'] if round_trip else []
     if direct:
         flags.append('--direct')
     flags.append(f'--month {month}')
-    return f'explore 를 {" ".join(flags)} 옵션으로 불러'
+    return f'search destinations 를 {" ".join(flags)} 옵션으로 불러'
 
 
 def _read_price(price: SkyscannerDealsPriceModel | None) -> tuple[Decimal | None, bool]:

@@ -1,4 +1,4 @@
-"""네이버 service 공통 모델: 위치·여정 조건, 항공권·운임 조건·판매처 모델, 검색 결과 베이스 (`search flights`·`flight`·`calendar`·`explore`)."""
+"""네이버 service 공통 모델: 위치·여정 조건, 항공권·운임 조건·판매처 모델, 검색 결과 베이스 (`search flights`·`flight`·`calendar`·`search destinations`)."""
 
 from pydantic import (
     BaseModel,

@@ -1,4 +1,4 @@
-"""스카이스캐너 두 기능 이상이 쓰는 장소·구간 모델 (`search flights`·`flight`·`calendar`·`explore`·`deals`)."""
+"""스카이스캐너 두 기능 이상이 쓰는 장소·구간 모델 (`search flights`·`flight`·`calendar`·`search destinations`·`deals`)."""
 
 from pydantic import (
     BaseModel,

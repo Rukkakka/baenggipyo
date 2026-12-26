@@ -78,6 +78,15 @@ def test_usage_errors_are_json_with_exit_2(
     assert error['hint'].endswith("--help' 로 사용법을 확인하세요")
 
 
+# 옛 명령 이름은 Click 의 에러 문구에서 읽으므로 Typer 를 올려 문구가 바뀌면 새 이름 안내가 조용히 사라진다
+@pytest.mark.parametrize('source', ['naver', 'skyscanner'])
+def test_renamed_command_hint_names_the_new_command(source: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run([source, 'explore', 'ICN']) == 2
+    error = stderr_error(capsys)
+    assert error['code'] == 'INVALID_ARGUMENT'
+    assert f'baenggipyo {source} search destinations --help' in error['hint']
+
+
 # --- 성공·에러 출력 ---
 
 def test_success_exit_zero_and_json_stdout(capsys: pytest.CaptureFixture[str]) -> None:
@@ -198,7 +207,7 @@ def test_emit_orders_page_fields_and_merges_notes(capsys: pytest.CaptureFixture[
 
 
 def test_four_letter_code_is_rejected_before_any_request() -> None:
-    # 스카이스캐너 explore 의 sky_code 'CJUA'(제주) 자동완성은 청주·청두를 돌려준다 (2026-10-20 실측). 비슷한 후보를 권하면
+    # 스카이스캐너 search destinations 의 sky_code 'CJUA'(제주) 자동완성은 청주·청두를 돌려준다 (2026-10-20 실측). 비슷한 후보를 권하면
     # 에이전트가 힌트대로 청주를 검색한다. 입력만 보고 알 수 있어 앞 구간 출발지의 해석 요청도 보내지 않는다
     asked: list[str] = []
     with pytest.raises(AirportNotFoundError):

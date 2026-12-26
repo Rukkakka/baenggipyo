@@ -50,7 +50,7 @@ def deals_command(
     """평소보다 싼 도시: 스카이스캐너가 고른 도시의 그 달 지표 가격과 평소 가격을 싼 순으로 (요청 2회: 공항 해석 + 조회). 지표 가격(추정가)이고 날짜는 주지 않는다.
 
     지표 가격(indicative_price_per_adult_krw)은 성인 1명 기준이고 왕복이면 왕복 합계다. 그 달 최저가가 아니다. 평소 가격(usual_price_per_adult_krw)보다 쌀 때만 그 차이(cheaper_than_usual_per_adult_krw)가 붙는다.
-    스카이스캐너가 고른 도시만 오므로 가장 싼 도시가 빠져 있을 수 있다. 더 많은 도시(출발지마다 최대 약 200곳)의 최저가는 explore 로 본다 (같은 달 --month 를 주고, 왕복은 --round-trip, 직항만이면 --direct 도 함께 준다).
+    스카이스캐너가 고른 도시만 오므로 가장 싼 도시가 빠져 있을 수 있다. 더 많은 도시(출발지마다 최대 약 200곳)의 최저가는 search destinations 로 본다 (같은 달 --month 를 주고, 왕복은 --round-trip, 직항만이면 --direct 도 함께 준다).
 
     예: baenggipyo skyscanner deals SEL --month 2027-01
     """

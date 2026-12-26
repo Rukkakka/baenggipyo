@@ -1,4 +1,4 @@
-"""`skyscanner explore` 명령과 그 옵션 별칭."""
+"""`skyscanner search destinations` 명령과 그 옵션 별칭."""
 
 import typer
 
@@ -12,10 +12,8 @@ from baenggipyo.cli.common.output import (
     emit,
     handle_errors,
 )
-from baenggipyo.cli.skyscanner.common import (
-    SOURCE,
-    app,
-)
+from baenggipyo.cli.skyscanner.common import SOURCE
+from baenggipyo.cli.skyscanner.search.common import search_app
 from baenggipyo.providers.skyscanner.api.client import SkyscannerClient
 from baenggipyo.providers.skyscanner.service.airport import (
     resolve_places,
@@ -65,12 +63,12 @@ ContinentOption = Annotated[
 ]
 ExploreMaxPriceOption = Annotated[
     int | None,
-    typer.Option('--max-price', min=0, help='성인 1인 지표 가격 상한 (원). --round-trip 이면 왕복 합계, --direct 면 직항 지표 가격에 건다. 지표 가격이 없는 도시는 남는다')
+    typer.Option('--price-max', min=0, help='성인 1인 지표 가격 상한 (원). --round-trip 이면 왕복 합계, --direct 면 직항 지표 가격에 건다. 지표 가격이 없는 도시는 남는다')
 ]
 
 
-@app.command('explore')
-def explore_command(
+@search_app.command('destinations')
+def destinations_command(
     origin: Annotated[
         str,
         typer.Argument(help='출발 IATA 공항·도시 코드 또는 이름 (예: SEL, ICN)')
@@ -97,9 +95,9 @@ def explore_command(
 
     가격(min_price_per_adult_krw)은 성인 1명 기준이고, --round-trip 이면 왕복 합계다.
 
-    도시마다 대륙(continent)과 테마(themes)가 붙고, --theme·--continent·--max-price 로 받은 결과를 거른다 (웹 어디든지 화면의 필터와 같은 기준).
+    도시마다 대륙(continent)과 테마(themes)가 붙고, --theme·--continent·--price-max 로 받은 결과를 거른다 (웹 어디든지 화면의 필터와 같은 기준).
 
-    예: baenggipyo skyscanner explore SEL --month 2026-11 --round-trip
+    예: baenggipyo skyscanner search destinations SEL --month 2026-11 --round-trip
     """
     month_value = parse_month(month, '--month') if month is not None else None
     themes = split_csv(theme, EXPLORE_THEMES, '--theme', THEME_ALIASES)

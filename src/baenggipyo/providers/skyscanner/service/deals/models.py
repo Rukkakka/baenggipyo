@@ -33,7 +33,7 @@ class SkyscannerDeal(FlightModel):
     ]
     indicative_price_per_adult_krw: Annotated[
         int,
-        Field(description='그 달의 지표 가격 (원, 추정가. 성인 1명 기준, 왕복이면 왕복 합계). 그 달 최저가가 아니다 (explore 의 최저가와 다를 수 있다)')
+        Field(description='그 달의 지표 가격 (원, 추정가. 성인 1명 기준, 왕복이면 왕복 합계). 그 달 최저가가 아니다 (search destinations 의 최저가와 다를 수 있다)')
     ]
     usual_price_per_adult_krw: Annotated[
         int | None,

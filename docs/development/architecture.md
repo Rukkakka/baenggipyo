@@ -37,20 +37,20 @@ CLI 는 명령 경로가 파일 경로다. 명령어에서 코드를 찾을 수 
 
 ```
 cli/
-├─ app.py                최상위 명령 limits·install-browser·guide, 실행 입구 run·main
+├─ app.py                최상위 명령 guide·install-browser·limits, 실행 입구 run·main
 ├─ common/
 │  ├─ output.py          결과·에러 JSON 출력 (emit·emit_error·handle_errors·is_terminal·HELP_MARKUP_MODE)
 │  └─ options.py         두 소스가 같이 쓰는 옵션 별칭(PrettyOption·승객 수·CABIN_ALIASES·SORT_ALIASES)과 옵션 값 검사·변환
 ├─ naver/
 │  ├─ __init__.py        명령 모듈을 import 해 등록하고 search_app 을 붙인다. app 을 다시 내보낸다
 │  ├─ common.py          소스 최상위 그룹 app, 여러 명령이 쓰는 SOURCE·CardOption
-│  ├─ flight.py          naver flight
 │  ├─ calendar.py        naver calendar
-│  ├─ explore.py         naver explore
-│  ├─ price_history.py   naver price-history (명령 이름의 - 는 _)
+│  ├─ flight.py          naver flight
+│  ├─ price_trend.py     naver price-trend (명령 이름의 - 는 _)
 │  └─ search/
 │     ├─ common.py       search 그룹 search_app
 │     ├─ airports.py     naver search airports
+│     ├─ destinations.py naver search destinations
 │     └─ flights.py      naver search flights (이 명령만 쓰는 정렬·필터 옵션과 _conditions 도 여기)
 └─ skyscanner/           같은 꼴 (deals.py 도 있다)
 ```
@@ -58,7 +58,7 @@ cli/
 - 명령 하나가 파일 하나이고, 하위 그룹(`search`)은 폴더이며 그 그룹 객체는 폴더의 `common.py` 에 있다.
 - 여러 명령이 같이 쓰는 옵션·도우미는 그 명령들의 가장 가까운 공통 폴더의 `common.py` 에 둔다. 두 소스가 도움말까지 똑같이 쓰면 `cli/common/options.py` 다. 한 명령만 쓰면 그 명령 파일에 둔다.
 - 다른 파일이 부르는 함수는 밑줄 없이, 한 파일에서만 쓰는 함수는 밑줄을 붙인다. 옵션 별칭·상수는 밑줄 없이 쓴다.
-- 소스 폴더의 `__init__.py` 가 명령 모듈을 import 해 등록한다. 명령은 import 될 때 데코레이터로 등록되고 그 import 순서가 `--help` 의 명령 나열 순서이므로, 그 구간만 `# isort: off`·`# isort: on` 으로 정렬을 끈다. 하위 그룹은 `--help` 에서 명령들 뒤에 나온다. 새 명령 파일을 만들면 그 폴더 `__init__.py` 의 import 에 더해야 등록된다.
+- 소스 폴더와 그 하위 그룹 폴더의 `__init__.py` 가 명령 모듈을 import 해 등록한다. 명령은 import 될 때 데코레이터로 등록되고, import 가 이름순이라 `--help` 의 명령 나열도 이름순이다. 하위 그룹(`search`)은 명령들 뒤에 나온다. 새 명령 파일을 만들면 그 폴더 `__init__.py` 의 import 에 더해야 등록된다.
 - `cli/app.py` 는 `naver.app`·`skyscanner.app` 을 가져다 쓴다.
 
 ## BaseHTTPClient

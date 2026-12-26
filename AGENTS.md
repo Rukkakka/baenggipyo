@@ -10,8 +10,8 @@ README 로고 `docs/logo.svg` 는 `scripts/logo/build_logo.py` 로 만든다. �
 처음 설치하는 사람용 한 줄 설치 스크립트는 `scripts/install/` 이다 ([한 줄 설치](docs/install.md#한-줄-설치)).
 매일 새벽 두 소스의 모든 CLI 명령을 실제로 불러 보는 감시는 `scripts/monitor/` 와 `.github/workflows/api-monitor.yml` 이다 ([매일 API 감시](docs/development/README.md#매일-api-감시)).
 
-**지금 상태: 두 소스 모두 구현.** 네이버·스카이스캐너 모두 `search airports`·`search flights`·`flight`·`calendar`·`explore` 가 실제 API 로
-동작한다. 네이버는 국제선 가격 변동 `price-history` 도, 스카이스캐너는 평소보다 싼 도시 `deals` 도 된다.
+**지금 상태: 두 소스 모두 구현.** 네이버·스카이스캐너 모두 `search airports`·`search flights`·`flight`·`calendar`·`search destinations` 가 실제 API 로
+동작한다. 네이버는 국제선 가격 변동 `price-trend` 도, 스카이스캐너는 평소보다 싼 도시 `deals` 도 된다.
 
 ## 구조
 

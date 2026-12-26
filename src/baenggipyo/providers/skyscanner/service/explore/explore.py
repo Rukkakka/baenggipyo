@@ -1,4 +1,4 @@
-"""어디든지: 출발지만 정하고 목적지별 최저가를 찾는다 (`explore`)."""
+"""어디든지: 출발지만 정하고 목적지별 최저가를 찾는다 (`search destinations`)."""
 
 from baenggipyo.core.notes import in_parens, limit_max_hint, note
 from baenggipyo.core.schema import built_from_response
@@ -138,7 +138,7 @@ def explore(
         priced = quote is not None and quote.raw_price is not None
         if not priced:
             unpriced += 1
-            # 리뷰 오탐 (2026-12-12): --max-price 는 지표 가격 없는 도시를 빼지 않는다 (help 문장 그대로). 여기서 빼는 것은 --max-price 가 아니라
+            # 리뷰 오탐 (2026-12-12): --price-max 는 지표 가격 없는 도시를 빼지 않는다 (help 문장 그대로). 여기서 빼는 것은 --price-max 가 아니라
             # --direct 이고, 이 갈래는 따로 "직항 지표 가격이 없는 도시 N곳은 뺐습니다" 를 낸다
             if direct:
                 continue

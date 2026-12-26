@@ -1,18 +1,14 @@
 """`baenggipyo naver` 하위 명령. 사용법은 docs/naver.md, 구현 메모는 docs/development/providers/naver.md.
 
-명령 모듈은 import 할 때 데코레이터로 등록되고 그 순서가 `--help` 의 나열 순서다. 새 명령 파일을 만들면 아래 import 에 더한다.
+명령 모듈은 import 할 때 데코레이터로 등록된다. import 순서(이름순)가 `--help` 의 나열 순서다. 새 명령 파일을 만들면 아래 import 에 더한다.
 """
 
-# 등록 순서를 지키려고 이 구간은 import 정렬을 끈다
-# isort: off
 from . import (
-    flight,
     calendar,
-    explore,
-    price_history,
+    flight,
+    price_trend,
     search,
 )
-# isort: on
 from .common import app
 from .search.common import search_app
 
