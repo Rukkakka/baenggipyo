@@ -1,9 +1,9 @@
-"""날짜 없는 지표 가격 뒤에 날짜와 실제 가격을 확인할 명령을 알리는 `notes` 문구 (`explore`·`deals`)."""
+"""날짜 없는 지표 가격 뒤에 날짜와 실제 가격을 확인할 명령을 알리는 `notes` 문구 (`search destinations`·`deals`)."""
 
 
 
 def find_dates_phrase(*, round_trip: bool, direct: bool, month: str | None) -> str:
-    """날짜 없는 지표 가격(`explore`·`deals`)을 본 뒤 날짜와 실제 가격을 확인할 명령 (`notes` 문구).
+    """날짜 없는 지표 가격(`search destinations`·`deals`)을 본 뒤 날짜와 실제 가격을 확인할 명령 (`notes` 문구).
 
     스카이스캐너 `calendar` 는 편도만 되고 직항만 볼 수 없어, 왕복이나 직항이면 그 기간 날짜로 `search flights` 하게 하고 직항이면 `--direct`
     도 알린다. 편도일 때만 `calendar` 를 권하고, 달을 정해 본 가격이면 `calendar` 에 그 달을 함께 알린다 (주지 않으면 이번 달을 본다).

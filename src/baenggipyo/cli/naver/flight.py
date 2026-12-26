@@ -34,7 +34,7 @@ from typing import Annotated
 def flight_command(
     flight_ids: Annotated[
         list[str],
-        typer.Argument(metavar='ID...', help='search flights 결과의 id. 국내선 왕복은 가는 편·오는 편 id 를 함께 준다')
+        typer.Argument(metavar='flight_id...', help='search flights 결과의 id. 국내선 왕복은 가는 편·오는 편 id 를 함께 준다')
     ],
     limit: Annotated[
         int,
@@ -53,11 +53,11 @@ def flight_command(
     """
     domestic = [is_domestic_flight_id(value) for value in flight_ids]
     if any(domestic) and not all(domestic):
-        raise typer.BadParameter('국내선 id 와 국제선 id 를 함께 줄 수 없습니다', param_hint='ID')
+        raise typer.BadParameter('국내선 id 와 국제선 id 를 함께 줄 수 없습니다', param_hint='flight_id')
     if not any(domestic) and len(flight_ids) != 1:
-        raise typer.BadParameter('국제선은 id 를 하나만 줍니다', param_hint='ID')
+        raise typer.BadParameter('국제선은 id 를 하나만 줍니다', param_hint='flight_id')
     if len(flight_ids) > 2:
-        raise typer.BadParameter('국내선은 가는 편·오는 편 id 를 두 개까지 줍니다', param_hint='ID')
+        raise typer.BadParameter('국내선은 가는 편·오는 편 id 를 두 개까지 줍니다', param_hint='flight_id')
     with handle_errors(SOURCE), NaverClient() as client:
         if all(domestic):
             booking, booking_notes = get_domestic_flights(client, flight_ids, offer_limit=limit, url_limit=offer_urls)

@@ -1,4 +1,4 @@
-"""어디든지 결과 모델 (`explore`)."""
+"""어디든지 결과 모델 (`search destinations`)."""
 
 from pydantic import Field
 
@@ -13,7 +13,7 @@ from typing import Annotated
 
 
 class NaverExploreResult(PageFields, FlightModel):
-    """`explore` 결과. 편도에는 여행 일수가 없어 `trip_days` 키를 뺀다 (해당 없음)."""
+    """`search destinations` 결과. 편도에는 여행 일수가 없어 `trip_days` 키를 뺀다 (해당 없음)."""
 
     origin: Annotated[
         str,

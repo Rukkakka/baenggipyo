@@ -1,4 +1,4 @@
-"""어디든지: 출발지만 정하고 목적지별 최저가를 찾는다 (`explore`)."""
+"""어디든지: 출발지만 정하고 목적지별 최저가를 찾는다 (`search destinations`)."""
 
 from baenggipyo.core.dates import (
     compact_date,

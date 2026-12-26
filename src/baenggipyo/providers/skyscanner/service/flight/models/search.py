@@ -36,7 +36,7 @@ class SkyscannerStopPrice(BaseModel):
 
     stops: Annotated[
         int,
-        Field(description='경유 횟수: 0 직항·1 1회·2 2회 이상 (--stops 값과 같다)')
+        Field(description='경유 횟수: 0 직항·1 1회·2 2회 이상 (--stop 값과 같다)')
     ]
     min_total_price_krw: Annotated[
         int | None,
@@ -57,11 +57,11 @@ class SkyscannerSearchSummary(SearchSummary):
     ]
     stop_counts: Annotated[
         list[int],
-        Field(description='경유 횟수 조건 (0 직항·1 1회·2 2회 이상). --stops 를 준 검색에만 키가 있다')
+        Field(description='경유 횟수 조건 (0 직항·1 1회·2 2회 이상). --stop 을 준 검색에만 키가 있다')
     ] = []
     max_duration_minutes: Annotated[
         int | None,
-        Field(description='소요시간 상한 (분). --max-duration 을 준 검색에만 키가 있다')
+        Field(description='소요시간 상한 (분). --duration-max 를 준 검색에만 키가 있다')
     ] = None
     alliances: Annotated[
         list[SkyscannerAlliance],

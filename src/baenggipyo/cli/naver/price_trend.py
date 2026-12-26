@@ -1,4 +1,4 @@
-"""네이버 `price-history`: 지난 60일 가격 변동 명령."""
+"""네이버 `price-trend`: 지난 60일 가격 변동 명령."""
 
 import typer
 
@@ -30,8 +30,8 @@ from baenggipyo.providers.naver.service.price_graph.price_graph import get_price
 from typing import Annotated
 
 
-@app.command('price-history')
-def price_history_command(
+@app.command('price-trend')
+def price_trend_command(
     origin: Annotated[
         str,
         typer.Argument(help='출발 IATA 공항·도시 코드 또는 이름')
@@ -57,7 +57,7 @@ def price_history_command(
     날짜마다 그날 네이버에서 이 일정을 검색했을 때의 최저가와 기간 평균을 준다 (성인 1인, 왕복이면 왕복 합계). 지금 살 수 있는
     가격이 아니다. 지금 가격은 search flights 로 확인하고, 이 값은 평소보다 싼지 비싼지 견주는 데 쓴다.
 
-    예: baenggipyo naver price-history ICN NRT --depart 2026-12-17 --return 2026-12-21
+    예: baenggipyo naver price-trend ICN NRT --depart 2026-12-17 --return 2026-12-21
     """
     raw_legs = parse_legs(origin, destination, depart, return_, None)
     cabin_value = one_of(cabin, CABIN_CLASSES, '--cabin', CABIN_ALIASES)

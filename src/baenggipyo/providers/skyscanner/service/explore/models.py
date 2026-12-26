@@ -1,4 +1,4 @@
-"""스카이스캐너 어디든지 결과 모델 (`explore`)."""
+"""스카이스캐너 어디든지 결과 모델 (`search destinations`)."""
 
 from pydantic import (
     ConfigDict,
@@ -46,7 +46,7 @@ class SkyscannerDestination(Destination):
 
 
 class SkyscannerExploreResult(PageFields):
-    """`explore` 결과."""
+    """`search destinations` 결과."""
 
     model_config = ConfigDict(
         extra='forbid',

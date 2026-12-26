@@ -202,12 +202,12 @@ def search_flights(
     no_general = [itinerary for itinerary in results if itinerary.price_per_adult_krw is None]
     card_only = sum(1 for itinerary in no_general if itinerary.card_discount_price_per_adult_krw is not None)
     # 가격 상한(minFare.max)을 걸면 서버가 항공권을 고를 뿐 아니라 항공권 안에서 상한을 넘는 판매처 운임도 뺀다 (2026-12-05 인천↔나리타
-    # --max-price 480000: 판매처 23곳이던 항공권이 1곳으로 왔고, --card 를 함께 주면 모든 결제수단 운임 499,200원이 빠져 카드 할인 운임
-    # 475,000원만 남았다). 하한은 항공권만 고른다 (--min-price 476000: 판매처 수 그대로). 그래서 상한을 걸었을 때는 판매처 수와 '카드로만 살 수 있다' 를 다르게 알린다
+    # --price-max 480000: 판매처 23곳이던 항공권이 1곳으로 왔고, --card 를 함께 주면 모든 결제수단 운임 499,200원이 빠져 카드 할인 운임
+    # 475,000원만 남았다). 하한은 항공권만 고른다 (--price-min 476000: 판매처 수 그대로). 그래서 상한을 걸었을 때는 판매처 수와 '카드로만 살 수 있다' 를 다르게 알린다
     capped = conditions.max_price_krw is not None
     if capped and results:
         notes.append(
-            '가격 상한(--max-price)을 걸면 네이버가 상한을 넘는 판매처 운임을 빼고 줍니다. seller_count 는 상한 안의 판매처 수입니다. '
+            '가격 상한(--price-max)을 걸면 네이버가 상한을 넘는 판매처 운임을 빼고 줍니다. seller_count 는 상한 안의 판매처 수입니다. '
             '모든 판매처는 flight 로 확인하세요'
         )
     if card_only and capped:

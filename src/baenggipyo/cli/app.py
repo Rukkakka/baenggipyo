@@ -49,6 +49,11 @@ GUIDE_URL: str = 'https://github.com/Rukkakka/baenggipyo/blob/main/docs/llm.md'
 GUIDE_SOURCE_HEADINGS: dict[str, str] = {'naver': '## 네이버', 'skyscanner': '## 스카이스캐너'}
 # `git log --oneline` 과 같은 짧은 커밋 해시 길이
 SHORT_COMMIT_LENGTH: int = 7
+# 이름이 바뀐 소스 명령 (0.9.0 까지의 이름 → 지금 이름). 예전 문서대로 부른 에이전트가 --help 를 뒤지지 않고 바로 새 이름으로 부르게 한다
+RENAMED_COMMANDS: dict[str, str] = {'explore': 'search destinations'}
+SOURCE_COMMAND_PATHS: tuple[str, ...] = ('baenggipyo naver', 'baenggipyo skyscanner')
+# Click 이 없는 명령에 내는 문구. 예외에 명령 이름 칸이 없어 문구에서 읽는다
+NO_SUCH_COMMAND_PATTERN: re.Pattern[str] = re.compile(r"No such command '([^']+)'")
 
 app = typer.Typer(
     name='baenggipyo',
@@ -92,6 +97,38 @@ def configure_logging(
     logging.getLogger('httpx').setLevel(logging.WARNING)
 
 
+@app.command('guide')
+def guide_command(
+    source: Annotated[
+        str | None,
+        typer.Argument(help='naver 또는 skyscanner: 그 소스만의 주의점을 출력한다. 주지 않으면 공통 부분')
+    ] = None,
+) -> None:
+    """LLM 에이전트용 사용 가이드를 출력한다 (명령 고르기, 출력 읽기, 에러 대응). 쓸 소스의 `guide <소스>` 도 읽는다.
+
+    `--help` 처럼 JSON 이 아닌 마크다운 텍스트를 stdout 에 쓴다. 네트워크 요청은 보내지 않는다.
+    """
+    if source is not None and source not in GUIDE_SOURCE_HEADINGS:
+        raise typer.BadParameter(f'naver 또는 skyscanner 중 하나입니다: {source}', param_hint='SOURCE')
+    # 파일이 없는 깨진 설치도 에러 JSON 으로 낸다
+    with handle_errors('guide'):
+        typer.echo(guide_part(read_guide(), source), nl=False)
+
+
+@app.command('install-browser')
+def install_browser_command(
+    pretty: PrettyOption = None,
+) -> None:
+    """baenggipyo 가 사이트에 요청할 때 쓰는 Chromium 을 내려받고 실제로 한 번 띄워 본다.
+
+    처음 한 번, 그리고 baenggipyo 를 업데이트한 뒤 실행한다 (이미 있으면 내려받지 않는다). 결과(Chromium 버전·실행 파일 경로)는
+    JSON 으로 stdout 에 쓴다. 내려받기 진행은 터미널에서 실행했거나 `baenggipyo --verbose install-browser` 로 실행했을
+    때만 stderr 에 보인다 (--verbose 는 install-browser 앞에 붙는 전역 옵션이다).
+    """
+    with handle_errors('install-browser'):
+        emit(install_chromium(), pretty)
+
+
 @app.command('limits')
 def limits_command(
     reset: Annotated[
@@ -120,38 +157,6 @@ def limits_command(
             },
             pretty,
         )
-
-
-@app.command('install-browser')
-def install_browser_command(
-    pretty: PrettyOption = None,
-) -> None:
-    """baenggipyo 가 사이트에 요청할 때 쓰는 Chromium 을 내려받고 실제로 한 번 띄워 본다.
-
-    처음 한 번, 그리고 baenggipyo 를 업데이트한 뒤 실행한다 (이미 있으면 내려받지 않는다). 결과(Chromium 버전·실행 파일 경로)는
-    JSON 으로 stdout 에 쓴다. 내려받기 진행은 터미널에서 실행했거나 `baenggipyo --verbose install-browser` 로 실행했을
-    때만 stderr 에 보인다 (--verbose 는 install-browser 앞에 붙는 전역 옵션이다).
-    """
-    with handle_errors('install-browser'):
-        emit(install_chromium(), pretty)
-
-
-@app.command('guide')
-def guide_command(
-    source: Annotated[
-        str | None,
-        typer.Argument(help='naver 또는 skyscanner: 그 소스만의 주의점을 출력한다. 주지 않으면 공통 부분')
-    ] = None,
-) -> None:
-    """LLM 에이전트용 사용 가이드를 출력한다 (명령 고르기, 출력 읽기, 에러 대응). 쓸 소스의 `guide <소스>` 도 읽는다.
-
-    `--help` 처럼 JSON 이 아닌 마크다운 텍스트를 stdout 에 쓴다. 네트워크 요청은 보내지 않는다.
-    """
-    if source is not None and source not in GUIDE_SOURCE_HEADINGS:
-        raise typer.BadParameter(f'naver 또는 skyscanner 중 하나입니다: {source}', param_hint='SOURCE')
-    # 파일이 없는 깨진 설치도 에러 JSON 으로 낸다
-    with handle_errors('guide'):
-        typer.echo(guide_part(read_guide(), source), nl=False)
 
 
 def guide_part(text: str, source: str | None) -> str:
@@ -202,6 +207,15 @@ def version_text() -> str:
     return text
 
 
+def usage_hint(exc: UsageError, command: str) -> str:
+    """사용법 오류의 hint. 이름이 바뀐 명령이면 새 이름을, 아니면 그 명령의 `--help` 를 알린다."""
+    match = NO_SUCH_COMMAND_PATTERN.match(exc.message)
+    renamed = RENAMED_COMMANDS.get(match.group(1)) if match and command in SOURCE_COMMAND_PATHS else None
+    if renamed is not None:
+        return f"명령 이름이 '{renamed}' 로 바뀌었습니다. '{command} {renamed} --help' 로 사용법을 확인하세요"
+    return f"'{command} --help' 로 사용법을 확인하세요"
+
+
 def run(argv: Sequence[str] | None = None) -> int:
     """CLI 를 실행하고 exit code 를 돌려준다.
 
@@ -220,7 +234,7 @@ def run(argv: Sequence[str] | None = None) -> int:
         emit_error(
             'INVALID_ARGUMENT',
             exc.format_message(),
-            f"'{command} --help' 로 사용법을 확인하세요",
+            usage_hint(exc, command),
             command=command,
         )
         return exc.exit_code

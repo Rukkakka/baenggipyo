@@ -1,4 +1,4 @@
-"""스카이스캐너 검색 폴링과 일찍 멈춘 안내 (`search flights`·`explore`)."""
+"""스카이스캐너 검색 폴링과 일찍 멈춘 안내 (`search flights`·`search destinations`)."""
 
 import time
 
