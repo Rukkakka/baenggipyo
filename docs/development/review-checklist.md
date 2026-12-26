@@ -116,11 +116,11 @@
     `sonar_offers` 의 `updateStatus` (2026-11-30 리뷰). 언제: 서버의 enum 글자 값을 `!=`·`not in` 으로 갈라 세거나 안내를 붙이는 diff.
 22. **GraphQL 부분 에러를 넘길 때 결과 목록이 왔는가.** 덧붙인 칸의 에러만 있으면 결과를 낸다고 판정할 때, 결과 목록이 아니라 그 바깥 `data` 를
     `unwrap_graphql` 에 넘기면 목록째 null 이어도(null 이 될 수 없는 칸의 에러가 위로 올라온 것) 넘어가 빈 결과와 "검색한 사람이 적다" 는 틀린 안내가
-    나간다. 목록 자체를 넘긴다. 확인: 원본 응답의 목록을 null 로 바꾸고 덧붙인 칸 경로의 에러를 넣어 태운다. 예: 네이버 `calendar`·`explore`
+    나간다. 목록 자체를 넘긴다. 확인: 원본 응답의 목록을 null 로 바꾸고 덧붙인 칸 경로의 에러를 넣어 태운다. 예: 네이버 `calendar`·`search destinations`
     (2026-12-11 리뷰). 언제: `optional_fields` 로 부분 에러를 넘기는 diff.
 23. **실수 옵션을 곱하거나 정수로 바꿀 때 큰 유한수.** click 의 `float` 옵션은 `min` 만 두면 `1e308` 같은 유한수가 지나가고, 단위를 바꾸려
     곱하면 `inf` 로 넘쳐 `round()`·`int()` 가 `OverflowError`(`INTERNAL_ERROR`)를 낸다. `math.isfinite` 는 입력만 보고 곱한 값은 못 막는다.
-    옵션에 현실적인 `max` 를 둔다. 확인: 그 옵션에 `1e308` 을 넣어 exit 2 인지 본다. 예: 네이버 `search flights --max-duration` (2026-12-11 리뷰).
+    옵션에 현실적인 `max` 를 둔다. 확인: 그 옵션에 `1e308` 을 넣어 exit 2 인지 본다. 예: 네이버 `search flights --duration-max` (2026-12-11 리뷰).
     언제: `float` 옵션을 더하거나 그 값을 곱해 정수로 바꾸는 diff.
 24. **반환 꼴을 바꾼 함수의 `return` 이 모두 맞는가.** 튜플 칸 수나 반환 자료형을 바꾸면 드물게 타는 갈래(에러·시간 초과·응답 없음)의
     `return` 하나가 옛 꼴로 남기 쉽다. 그 갈래에 닿으면 풀어 받는 호출부가 `ValueError` 로 멈춘다. mypy 는 `pyproject.toml` 의
@@ -147,13 +147,13 @@
    `notes` 에 `(--limit 최대 N)` 을 붙이는 `+` 줄 (이미 최대면 붙이지 않는다: `core.notes.limit_max_hint`. 예: `providers/naver/service/flight/search.py` 합계 순, 2026-12-20 리뷰).
 2. **예시 이름과 권하는 명령.** hint 의 예시·명령을 그대로 넣으면 그 명령이 받는가 (공항 코드를 받지 않는 옵션에 코드, 여전히 모호한 예시,
    필수 옵션을 빼라는 안내). 확인: 예시를 그 명령의 인자 검사에 넣어 따라간다.
-   다른 명령을 권할 때 그 명령이 이 결과의 조건(달·왕복·직항 등)을 받는지, 받으면 그 옵션을 함께 알리는지 본다. 권하는 명령이 그 옵션을 주지 않으면 다른 기본값(언제든·이번 달)으로 찾는 때도 그렇다. 예: providers/skyscanner/service/deals/deals.py `_explore_phrase`·`service/common/text.py` `find_dates_phrase` (그때 왕복 `deals` 에 편도만 되는 `calendar` 를 권했고, `--direct` 로 물은 결과에 `--direct` 없이 `explore` 를 권했다. 한 달을 본 `deals` 가 `--month` 없이 `explore` 를 권해 언제든의 가격과 견주게 했고, `explore --direct` 가 직항 거르기 없는 `calendar` 를 권했다, 2026-12-12 리뷰).
+   다른 명령을 권할 때 그 명령이 이 결과의 조건(달·왕복·직항 등)을 받는지, 받으면 그 옵션을 함께 알리는지 본다. 권하는 명령이 그 옵션을 주지 않으면 다른 기본값(언제든·이번 달)으로 찾는 때도 그렇다. 예: providers/skyscanner/service/deals/deals.py `_explore_phrase`·`service/common/text.py` `find_dates_phrase` (그때 왕복 `deals` 에 편도만 되는 `calendar` 를 권했고, `--direct` 로 물은 결과에 `--direct` 없이 `search destinations` 를 권했다. 한 달을 본 `deals` 가 `--month` 없이 `search destinations` 를 권해 언제든의 가격과 견주게 했고, `search destinations --direct` 가 직항 거르기 없는 `calendar` 를 권했다, 2026-12-12 리뷰).
    언제: hint·notes·에러 message 에 `baenggipyo ` 명령이나 예시
    이름이 든 `+` 줄, 여러 명령이 함께 쓰는 hint 를 새 명령이 부르게 한 diff.
 3. **한 결과 안 안내끼리.** "전부입니다" 와 "더 있을 수 있다", 같은 안내 여러 번, '편'·'건' 섞임이 함께 나오지 않는가. 같은 목록을 안내마다 다른
    이름으로 부르지도 않는가. 판정하지 못한 조건 때문에 모두 빠졌는데 "다른 조건은 … 걸렀습니다 (0개 남음)" 처럼 남은 수를 다른 조건 탓으로 알리지도 않는가.
    확인: 여러 갈래가 함께 참이 되는 입력을 찾는다 (판정할 값이 응답에 없는 조건 + 다른 조건). 사례: 스카이스캐너 `search_flights` 의 동맹 목록 없음 + `--direct`
-   (2026-12-12 리뷰, `explore` 의 테마 판정 못 함 + `--continent` 과 같은 모양). 언제: 한 결과에 안내를 붙이는 갈래가 둘 이상인 함수를 바꾼 diff.
+   (2026-12-12 리뷰, `search destinations` 의 테마 판정 못 함 + `--continent` 과 같은 모양). 언제: 한 결과에 안내를 붙이는 갈래가 둘 이상인 함수를 바꾼 diff.
 4. **에러 code·hint 가 원인과 맞는가.** 응답 5xx 를 "스펙 변경" 으로, 형식 오류 400 을 "없는 ID" 로, 정상 0건을 에러로 알리지 않는가.
    감시·에이전트가 hint 문구가 아니라 `code`·`reason` 같은 필드로 가르는가. hint 가 권하는 행동이 그 원인에서 소용 있는가. 예:
    `core/state.py:22` `StateDirError` (그때 상태 폴더에 못 쓰면 `INTERNAL_ERROR` 에 "다른 소스를 쓰라" 는 hint 가 나왔다. 두 소스가 같은
@@ -217,8 +217,8 @@
 17. **같은 이름의 출력 칸을 명령마다 다른 서버 값으로 채우면 뜻이 같은가.** 한 명령은 응답을 세어 만들고 다른 명령은 서버가 준 요약 값을 그대로
     쓰면, 이름이 같아도 세는 법이 다를 수 있다. 다르면 두 명령의 문서·Field description 에 적었는가. 확인: 같은 날·같은 노선으로 두 명령을 불러 그 칸을
     견주고, 웹이 화면마다 어떻게 그리는지 본다. 예: 네이버 `stops` — `search flights` 는 `segments[].hiddenStops` 까지 세고(`providers/naver/service/flight/common.py:182-187`),
-    `calendar`·`explore` 는 서버 요약 `stops` 를 그대로 써 그런 경유를 세지 않는 것으로 보인다 (실측 2026-12-09, `docs/development/providers/naver.md` 숨은 경유).
-    같은 칸을 정하는 서버 조건이 둘이면(`--direct` 의 `isNonstop` 과 `--stops 0` 의 `viaCount`) 결과도 다를 수 있다. 언제: 이미 다른 명령에 있는 이름의 출력
+    `calendar`·`search destinations` 는 서버 요약 `stops` 를 그대로 써 그런 경유를 세지 않는 것으로 보인다 (실측 2026-12-09, `docs/development/providers/naver.md` 숨은 경유).
+    같은 칸을 정하는 서버 조건이 둘이면(`--direct` 의 `isNonstop` 과 `--stop 0` 의 `viaCount`) 결과도 다를 수 있다. 언제: 이미 다른 명령에 있는 이름의 출력
     필드를 새 명령에 더한 diff, 같은 뜻의 옵션을 다른 서버 조건으로 더한 diff.
 18. **페이지 칸과 안내 태그가 서로 맞는가.** `has_more` 가 `true` 인데 `[일부]` 안내가 없거나, `total` 을 서버가 더 줄 수 있는데도 받은 수로 채우지 않는가
     (요청한 수만큼 꽉 채워 왔거나 검색이 덜 끝났으면 `null`). 끝났는지 알리는 서버 값이 없을 때(`null`)를 "다 받았다"(`false`·받은 수)로 단정하지 않는가
@@ -325,7 +325,7 @@
    따르는가. 확인: diff 의 `+from baenggipyo.providers.<source>.service.` 줄에서 가져오는 파일과 가져다 쓰는 파일의 폴더·이름을 본다. 언제: `service/` 에 새 import 를 더한 diff.
 7. **감시 단계가 비면 고장으로 잡히는 노선인가.** 새 `Step` 은 결과 0건을 고장으로 본다. 그래서 인기 노선·넉넉한 날짜로 불러야 거짓 고장이 안 난다.
    국제선·국내선이 다르게 동작하면 둘 다 넣었는가 ([매일 API 감시](README.md#매일-api-감시)). 언제: `GROUPS` 에 `Step` 을 더하거나 인자를 바꾼 diff.
-8. **새 명령 파일을 등록했는가.** 명령은 그 폴더 `__init__.py` 의 `# isort: off` 구간 import 로 등록되고, 그 순서가 `--help` 나열 순서다
+8. **새 명령 파일을 등록했는가.** 명령은 그 폴더 `__init__.py` 의 import 로 등록되고, 그 import 순서(이름순)가 `--help` 나열 순서다
    ([CLI 모듈 구성](architecture.md#cli-모듈-구성)). 빠뜨리면 에러 없이 명령만 없고, `test_every_source_command_is_in_api_monitor` 는 등록된 명령만 보므로
    못 잡는다. 이 규칙을 옮겨 적은 절차 문서(`/new-endpoint`)도 등록을 말하는가. 확인: `.venv/bin/baenggipyo <소스> [search] --help` 의 명령 목록과 순서.
    언제: `cli/<소스>/` 에 명령 파일을 더하거나 옮긴 diff (`/new-endpoint` 절차에 이 단계가 빠졌다, 2026-12-18 리뷰).

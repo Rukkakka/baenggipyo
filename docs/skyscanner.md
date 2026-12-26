@@ -13,11 +13,11 @@
 
 | 명령 | 하는 일 | 무엇을 넣나 | 요청 수 | 다음에 쓰는 곳 |
 | --- | --- | --- | --- | --- |
-| `search airports` | 공항·도시 IATA 코드 찾기 | 이름 또는 코드 | 1 | `search flights`, `calendar`, `explore` |
+| `search airports` | 공항·도시 IATA 코드 찾기 | 이름 또는 코드 | 1 | `search flights`, `calendar`, `search destinations` |
 | `search flights` | 편도·왕복·다구간 항공권 (추천순 정렬, 경유 횟수·소요시간·동맹·경유 공항 조건, 경유 횟수별 최저가) | 출발·도착과 날짜 | 공항 입력마다 1 + 검색 1 + 폴링 (보통 10~25초) | `flight` |
 | `flight` | 항공권 하나의 판매처별 가격·예약 링크, 구간별 기종·기내 정보 | 항공권 ID | 검색 1 + 폴링 + 판매처 가격 1 + 폴링 (한 번에 대략 3~11회) | — |
 | `calendar` | 한 달의 편도 날짜별 최저가 (추정가) | 출발·도착과 달 | 3 | `search flights` |
-| `explore` | 어디든지: 도시별 최저가 (추정가). 테마·대륙·가격 상한으로 거르고 도시마다 대륙·테마가 붙는다 | 출발지와 달 | 2 | `calendar`, `search flights` |
+| `search destinations` | 어디든지: 도시별 최저가 (추정가). 테마·대륙·가격 상한으로 거르고 도시마다 대륙·테마가 붙는다 | 출발지와 달 | 2 | `calendar`, `search flights` |
 | `deals` | 평소보다 싼 도시: 스카이스캐너가 고른 도시의 그 달 지표 가격과 평소 가격 (추정가) | 출발지와 달 | 2 | `calendar`, `search flights` |
 
 ### 보통 이렇게 이어서 쓴다
@@ -25,14 +25,14 @@
 ```
 항공권 찾기   search airports ─▶ search flights ─▶ flight
 날짜 고르기   calendar ─▶ search flights --depart <싼 날> ─▶ flight
-목적지 고르기 explore ─▶ calendar / search flights (도시 이름으로)
+목적지 고르기 search destinations ─▶ calendar / search flights (도시 이름으로)
 평소보다 싼 곳 deals ─▶ calendar / search flights (코드나 도시 이름으로)
 ```
 
 ### 출발지·도착지 넣는 법
 
 [네이버와 같다](naver.md#출발지도착지-넣는-법): 3글자 코드는 같은 코드의 공항을 먼저, 없으면 도시를 고르고, 이름은 이름이 똑같은 도시·공항을
-고른다. 대문자 4글자 코드(`explore` 의 `sky_code` `CJUA` 등)는 요청 없이 거르니 한글 도시 이름으로 넣는다. 입력마다 요청이 1회 든다.
+고른다. 대문자 4글자 코드(`search destinations` 의 `sky_code` `CJUA` 등)는 요청 없이 거르니 한글 도시 이름으로 넣는다. 입력마다 요청이 1회 든다.
 
 ---
 
@@ -60,14 +60,14 @@ IATA 코드를 주지 않은 도시는 `code` 가 null 이다 (스카이스캐�
 | `--nearby-origin` | 출발지 주변 공항도 함께 찾는다 (웹 검색 폼의 "주변 공항 추가"). 편도·왕복만 |
 | `--nearby-destination` | 도착지 주변 공항도 함께 찾는다. 편도·왕복만 |
 | `--sort` | 값이 다르다: `가격`(price, 기본)·`추천`(best, recommended)·`출발시각`(departure)·`소요시간`(duration)·`오는편출발시각`(return_departure, 왕복만) |
-| `--stops` | 경유 횟수만: 0(직항)·1(1회)·2(2회 이상). 반복하거나 쉼표 (`--stops 1,2`). 왕복·다구간은 구간 가운데 경유가 가장 많은 구간으로 가린다 |
-| `--max-duration` | 구간마다 소요시간 상한 (시간, 0.5~100, 경유 대기 포함). 왕복은 가는 편·오는 편 각각에, 다구간은 모든 구간 합계에 건다 |
+| `--stop` | 경유 횟수만: 0(직항)·1(1회)·2(2회 이상). 반복하거나 쉼표 (`--stop 1,2`). 왕복·다구간은 구간 가운데 경유가 가장 많은 구간으로 가린다 |
+| `--duration-max` | 구간마다 소요시간 상한 (시간, 0.5~100, 경유 대기 포함). 왕복은 가는 편·오는 편 각각에, 다구간은 모든 구간 합계에 건다 |
 | `--alliance` | 항공 동맹만: `스카이팀`(skyteam)·`스타얼라이언스`(staralliance, star)·`원월드`(oneworld). 반복하거나 쉼표. 모든 구간의 판매 항공사가 고른 동맹에 들어야 한다 (동맹 없는 항공사가 한 구간이라도 섞이면 빠진다) |
 | `--exclude-layover` | 이 공항에서 갈아타는 항공권을 뺀다. IATA 공항 코드를 반복하거나 쉼표 (`--exclude-layover KIX,NGO`). 같은 도시 안에서 공항을 옮겨 갈아타면 두 공항 모두 경유 공항으로 본다. 도시 코드(`TYO`)는 공항과 맞지 않아 아무것도 빼지 않는다 |
 
 - `--sort 합계`·`--card` 는 네이버만 있다. **성인은 8명까지**다 (웹과 같다, 네이버는 9명). 9명 이상이면 `INVALID_ARGUMENT`(exit 2)다. 성인 9명뿐이면 `message` 가 네이버로 찾으라고 안내하고, 승객 합계가 9명을 넘으면(성인 10명, 성인 9명과 소아 등) 승객 합계 상한 문구가 나온다.
   승객 합계 9명 상한은 그대로다.
-- 금액은 웹처럼 원래 값을 **올림**한 원 정수다 (`search flights`·`flight`·`calendar`). 웹 화면과 같은 값이다. `explore` 는 스카이스캐너가 준 값 그대로 정수다.
+- 금액은 웹처럼 원래 값을 **올림**한 원 정수다 (`search flights`·`flight`·`calendar`). 웹 화면과 같은 값이다. `search destinations` 는 스카이스캐너가 준 값 그대로 정수다.
 - 정렬은 웹과 같은 2·3차 기준으로 같은 값을 가른다: 가격순은 가격 → 소요시간 → 가는 편 출발, 소요시간순은 소요시간 → 가격 → 출발, 출발시각순은 출발 → 가격 → 소요시간, 추천순은 스카이스캐너가 매긴 점수(출력하지 않는다, 높은 순) → 가격 → 소요시간 → 가는 편 출발(점수가 없는 항공권은 맨 뒤), 오는편출발시각순은 마지막 구간 출발 → 가격 → 소요시간이다. 오는편출발시각순을 편도·다구간에 주면 `INVALID_ARGUMENT` 다.
 - **기본 정렬은 가격순이다.** 스카이스캐너 웹의 기본 순서는 추천순이고 같은 순서로 보려면 `--sort 추천` 을 준다. 기본 10건에 최저가가 빠지지 않게 가격순으로 둔다 (2026-12-12 인천→나리타 2027-01-12: 추천순 앞 5건은 258,000·258,000·241,100·263,300·265,700원이고 같은 때 가격순 1위는 233,227원이었다).
 
@@ -87,14 +87,14 @@ IATA 코드를 주지 않은 도시는 `code` 가 null 이다 (스카이스캐�
   판매처 운임이 모두 가격 없음으로 온 항공권은 빼고 그 수를 `notes` 로 알린다 (동맹 ID 가 아예 없는 항공사는 "동맹 없음" 이 아니라 판정 못 함으로 센다).
 - **페이지 칸**: `limit` 은 `--limit` 이다. 검색이 시간 상한·요청 제한에 덜 끝났으면 `total` 은 `null`, `has_more` 는 `true` 이고 `[일부]` 안내가 붙는다. 끝났으면 `total` 은 조건을 건 뒤 맞는 항공권 수(`[제외]` 안내가 알린 항공권은 세지 않고 `--limit` 으로 자르기 전의 수)이고 `has_more` 는 그 수가 `--limit` 보다 많을 때만 `true` 다. `search.total_count` 는 조건을 걸기 전 스카이스캐너가 준 수로 그대로 있다. 서버가 받지 않는 조건을 걸었는데 가격 있는 항공권 모두가 판정할 값이 없어 모두 뺐으면 `total`·`has_more` 는 `null`(검색이 덜 끝났으면 `has_more` 는 `true`)이고 `[제외] {조건} 여부를 판정할 값(경유 수·소요시간·판매 항공사·동맹·출발 시각·경유 공항)이 응답에 없어 받은 항공권 N개를 모두 뺐습니다. 조건에 맞는 항공권이 없다는 뜻이 아닙니다` 안내가 붙고 "조건은 … 걸렀습니다 (0개 남음)" 안내는 붙지 않는다. 일부만 판정 못 했으면 그 항공권을 `[제외]` 로 알리고 `total` 에 세지 않는다.
 - **링크에는 정렬과 직항만 담긴다.** `search.url`(항공권 `url` 도 같은 값) 끝에 `sortby`(가격 `cheapest`·추천 `best`·소요시간 `fastest`·출발시각 `departure_outbound_asc`·오는편출발시각 `departure_inbound_asc`)가 붙어 링크를 열면 같은 순서로 보인다.
-  다구간은 웹 정렬 메뉴에 출발시각순이 없어 `--sort 출발시각` 일 때 `sortby` 를 붙이지 않는다. `--direct` 나 `--stops 0` 이면 편도·왕복 주소에 `preferdirects=true` 도 붙는다 (다구간에는 붙이지 않는다).
-  `--stops 1,2`·`--max-duration`·`--airline`·`--alliance`·`--exclude-layover`·출발 시각대는 링크에 담기지 않아, 링크를 열면 그 조건이 빠진 전체 결과가 보인다. `flight` 의 `url` 에는 `sortby` 가 없다.
-- `--direct` 와 `--stops 1`·`2` 는 함께 쓸 수 없다 (`INVALID_ARGUMENT`). `--stops 0` 은 `--direct` 와 결과가 같다. 걸었으면 `search` 에 그 조건이 그 검색에만 키로 나온다: `stop_counts`(예 `[1, 2]`)·`max_duration_minutes`(예 `720`)·`alliances`(예 `["스카이팀"]`)·`excluded_layovers`(예 `["KIX", "NGO"]`).
+  다구간은 웹 정렬 메뉴에 출발시각순이 없어 `--sort 출발시각` 일 때 `sortby` 를 붙이지 않는다. `--direct` 나 `--stop 0` 이면 편도·왕복 주소에 `preferdirects=true` 도 붙는다 (다구간에는 붙이지 않는다).
+  `--stop 1,2`·`--duration-max`·`--airline`·`--alliance`·`--exclude-layover`·출발 시각대는 링크에 담기지 않아, 링크를 열면 그 조건이 빠진 전체 결과가 보인다. `flight` 의 `url` 에는 `sortby` 가 없다.
+- `--direct` 와 `--stop 1`·`2` 는 함께 쓸 수 없다 (`INVALID_ARGUMENT`). `--stop 0` 은 `--direct` 와 결과가 같다. 걸었으면 `search` 에 그 조건이 그 검색에만 키로 나온다: `stop_counts`(예 `[1, 2]`)·`max_duration_minutes`(예 `720`)·`alliances`(예 `["스카이팀"]`)·`excluded_layovers`(예 `["KIX", "NGO"]`).
 - `--alliance` 는 응답의 동맹 목록으로 동맹을 가린다. 고른 동맹이 그 검색 결과의 동맹 목록에 없으면(목록이 없을 때도) 그 동맹 항공사가 없다는 안내가 `notes` 로 나온다. 고른 동맹이 모두 없으면 0건이고, 여러 개 중 일부만 없으면 목록에 있는 동맹으로 거른 결과가 나온다. 검색이 덜 끝났으면 받은 데까지의 결과 기준이다.
 - `search.min_prices_by_stops`: 스카이스캐너가 준 경유 횟수별 최저가 (웹 경유 필터 옆의 값)라 "직항 최저가가 얼마냐" 에 바로 쓴다. 예: `[{"stops": 0, "min_total_price_krw": 233227}, {"stops": 1, "min_total_price_krw": 442200}, {"stops": 2, "min_total_price_krw": 983100}]`
-  (2026-12-12 인천→나리타 2027-01-12). `stops` 2 는 2회 이상이고 금액은 모든 승객 합계(원, 올림)다. **조건을 걸기 전 받은 결과 전체 기준**이라 `--stops`·`--airline` 등을 줘도 같다. 그런 항공권이 없는 칸은 줄이 없고, 그런 항공권은 있는데 스카이스캐너가 가격을 주지 않은(0원 포함) 칸은 줄은 있고 `min_total_price_krw` 가 `null` 이다. 응답에 경유 횟수별 값이 아예 없거나 일부 칸이 빠져 왔거나(모름) 검색이 덜 끝났으면(`notes` 에 받은 데까지만 보여 준다고 나온다. 받은 데까지만 센 값이라 없는 칸이 없다는 뜻이 아니다) `min_prices_by_stops` 가 `null` 이다. 키는 늘 있다.
+  (2026-12-12 인천→나리타 2027-01-12). `stops` 2 는 2회 이상이고 금액은 모든 승객 합계(원, 올림)다. **조건을 걸기 전 받은 결과 전체 기준**이라 `--stop`·`--airline` 등을 줘도 같다. 그런 항공권이 없는 칸은 줄이 없고, 그런 항공권은 있는데 스카이스캐너가 가격을 주지 않은(0원 포함) 칸은 줄은 있고 `min_total_price_krw` 가 `null` 이다. 응답에 경유 횟수별 값이 아예 없거나 일부 칸이 빠져 왔거나(모름) 검색이 덜 끝났으면(`notes` 에 받은 데까지만 보여 준다고 나온다. 받은 데까지만 센 값이라 없는 칸이 없다는 뜻이 아니다) `min_prices_by_stops` 가 `null` 이다. 키는 늘 있다.
 - `search.sort` 는 결과 순서(`--sort` 값)이고 키가 늘 있다.
-- 실측 (2026-12-12 인천→나리타 2027-01-12, 받은 158건): `--stops 1,2 --max-duration 12` 는 40건(모두 1회 경유, 가장 긴 구간 720분), `--alliance skyteam --exclude-layover KIX,NGO` 는 27건(판매 항공사 MU·KE·MF·VN·GA 뿐, 경유 공항에 KIX·NGO 없음), `--stops 0` 은 43건이었다.
+- 실측 (2026-12-12 인천→나리타 2027-01-12, 받은 158건): `--stop 1,2 --duration-max 12` 는 40건(모두 1회 경유, 가장 긴 구간 720분), `--alliance skyteam --exclude-layover KIX,NGO` 는 27건(판매 항공사 MU·KE·MF·VN·GA 뿐, 경유 공항에 KIX·NGO 없음), `--stop 0` 은 43건이었다.
 - 검색 도중 결과를 다시 묻는 요청이 [요청 제한](common.md#요청-제한과-limits)(분당 상한·쿨다운)에 걸리면 에러로 끝내지 않고 받은 데까지 돌려주며,
   언제 풀리는지 `[일부]` 안내로 알린다.
 - `baggage_included` 는 주지 않아 `null` 이다.
@@ -111,7 +111,7 @@ baenggipyo skyscanner search flights GMP CJU --depart 2026-11-15 --return 2026-1
 baenggipyo skyscanner search flights ICN NRT --depart 2026-11-20 --direct --airline KE,OZ
 baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --nearby-origin --nearby-destination --limit 50
 baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --child-age 15,1 --limit 2
-baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --stops 1,2 --max-duration 12
+baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --stop 1,2 --duration-max 12
 baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --alliance skyteam --exclude-layover KIX,NGO
 baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --sort 추천
 ```
@@ -128,7 +128,7 @@ baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --sort 추천
 
 | 인자·옵션 | 넣을 수 있는 값 |
 | --- | --- |
-| `<id>` | `search flights` 결과의 `id` |
+| `<flight_id>` | `search flights` 결과의 `id` |
 | `--limit` | 판매처 운임 수 (1~100, 기본 10) |
 | `--offer-urls` | 예약 링크를 붙일 앞쪽 판매처 운임 수 (0 이상, 기본 1. [응답 줄이기](common.md#응답-줄이기)). 링크를 뺀 판매처는 맨 위 `url`(검색 결과 페이지)에서 고른다 |
 
@@ -167,7 +167,7 @@ baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --sort 추천
 - **편도만 된다.** 왕복·직항 달력은 [네이버](naver.md#4-calendar--날짜별-최저가)를 쓴다.
 - 실시간이 아닌 추정가다. 고른 날은 `search flights` 로 확인한다.
 
-## 5. `explore` — 어디든지
+## 5. `search destinations` — 어디든지
 
 출발지만 주고 도시별 지표 최저가를 싼 순으로 찾는다. 국내 도시도 나온다.
 
@@ -179,7 +179,7 @@ baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --sort 추천
 | `--direct` | 직항 지표 가격만 (직항이 없는 도시는 빠지고 그 수를 `notes` 로 알린다) |
 | `--theme` | 테마: `해변`(beach)·`야외`(outdoor)·`음식`(food)·`문화`(culture)·`저평가`(underrated)·`나이트라이프`(nightlife). 웹 이름(`맛있는 음식`·`예술과 문화`·`야외에서 즐기는 모험`·`저평가된 여행지`·`나이트라이프 및 엔터테인먼트`)도 받는다. 반복하거나 쉼표. 여러 개면 **모두에 드는** 도시만 (웹과 같다) |
 | `--continent` | 대륙: `아시아`(asia)·`유럽`(europe)·`북아메리카`(north_america, 북미)·`남아메리카`(south_america, 남미)·`오세아니아`(oceania)·`아프리카`(africa). 반복하거나 쉼표. 여러 개면 **그 가운데 하나**에 드는 도시 |
-| `--max-price` | 성인 1인 지표 가격 상한 (원). `--round-trip` 이면 왕복 합계, `--direct` 면 직항 지표 가격에 건다 |
+| `--price-max` | 성인 1인 지표 가격 상한 (원). `--round-trip` 이면 왕복 합계, `--direct` 면 직항 지표 가격에 건다 |
 | `--limit` | 도시 수 (1~200, 기본 20) |
 
 반환: [페이지 칸](common.md#페이지-칸), `origin`, `trip_type`, `month`, `items[]` — `code`(IATA 코드를 주지 않아 null), `city`, `country`·`country_code`(주면),
@@ -195,20 +195,20 @@ baenggipyo skyscanner search flights ICN NRT --depart 2027-01-12 --sort 추천
 - `sky_code` 는 IATA 가 아니라 검색에 쓸 수 없다 (`AIRPORT_NOT_FOUND`). 고른 도시는 도시 **이름**(`city`)이나 `search airports` 의 코드로 넣는다.
 - 지표 가격이 없는 도시는 웹 어디든지 목록처럼 `min_price_per_adult_krw: null`(모름)·`direct: null` 로 맨 뒤에 둔다 (싼 순은 가격이 있는 도시끼리, 가격 없는 도시는 받은 순서). `--limit` 에 잘릴 수 있고, 맨 뒤에 둔 수와 잘린 수를 `notes` 로 알린다 (모두 잘렸으면 `[일부]`, 일부만 잘렸으면 맨 뒤에 둔 수 안내(`[참고]`)에 잘린 수를 덧붙인다. 이때도 `has_more: true` 와 짝인 `[일부]` 는 "도시 N곳 중 앞 M곳만" 안내가 함께 낸다). 검색이 덜 끝났으면 아직 못 받은 가격일 수 있다고 함께 알린다. `--direct` 는 직항 지표 가격이 없는 도시를 빼고 그 수를 `[제외]` 안내로 알린다.
 - 테마·대륙·가격 상한은 받은 도시에서 baenggipyo 가 거른다 (서버 요청은 같고, 웹 어디든지 화면의 필터와 같은 식이다). `[제외]` 안내로 "테마·대륙 조건은 받은 도시 198곳에서 걸렀습니다 (4곳 남음)", "가격 상한 300,000원을 넘는 도시 8곳은 뺐습니다" 꼴로 알린다 (걸렀지만 빠진 도시가 없으면 같은 문장이 `[참고]` 로 나온다).
-  가격 상한은 출력의 반올림한 값이 아니라 원래 값으로 견준다 (300000.4원인 도시는 `--max-price 300000` 에 빠진다). 지표 가격이 없는 도시는 `--direct` 가 없으면 웹처럼 남고(가격 `null`, 맨 뒤) `--direct` 면 위처럼 빠진다.
+  가격 상한은 출력의 반올림한 값이 아니라 원래 값으로 견준다 (300000.4원인 도시는 `--price-max 300000` 에 빠진다). 지표 가격이 없는 도시는 `--direct` 가 없으면 웹처럼 남고(가격 `null`, 맨 뒤) `--direct` 면 위처럼 빠진다.
   응답에 테마 정보가 없는데 `--theme` 을 주면 0곳과 "--theme 없이 다시 부르세요" 안내가 나온다. 대륙을 알 수 없는 도시는 `--continent` 를 주면 빼고 그 수를 알린다. `notes` 는 예시일 뿐 이 밖의 안내도 있다.
-- 실측 (2026-12-12 서울): 2027-01 편도 `--theme 해변,음식 --continent 아시아` 는 3곳(제주·오키나와·세부), 2027-01 왕복 `--theme beach --max-price 300000` 은 해변 14곳 중 6곳, 달 없이 `--theme "맛있는 음식" --continent 유럽,오세아니아 --direct` 는 14곳이었다. 왕복·달 없는 조회에도 테마가 온다.
+- 실측 (2026-12-12 서울): 2027-01 편도 `--theme 해변,음식 --continent 아시아` 는 3곳(제주·오키나와·세부), 2027-01 왕복 `--theme beach --price-max 300000` 은 해변 14곳 중 6곳, 달 없이 `--theme "맛있는 음식" --continent 유럽,오세아니아 --direct` 는 14곳이었다. 왕복·달 없는 조회에도 테마가 온다.
 - `themes` 는 웹 이름(`맛있는 음식`)이고 옵션 값은 짧은 낱말(`음식`)이다. 스카이스캐너가 테마 이름을 비워 주면 그 자리에 옵션 낱말(`해변`)이나 스카이스캐너 테마 ID 가 나온다. `deals` 의 `vibes`(영어 태그)와는 다른 값이다.
 
 ```bash
-baenggipyo skyscanner explore SEL --month 2026-11 --round-trip
-baenggipyo skyscanner explore SEL --month 2027-01 --theme 해변,음식 --continent 아시아
-baenggipyo skyscanner explore SEL --month 2027-01 --round-trip --theme beach --max-price 300000
+baenggipyo skyscanner search destinations SEL --month 2026-11 --round-trip
+baenggipyo skyscanner search destinations SEL --month 2027-01 --theme 해변,음식 --continent 아시아
+baenggipyo skyscanner search destinations SEL --month 2027-01 --round-trip --theme beach --price-max 300000
 ```
 
 ## 6. `deals` — 평소보다 싼 도시
 
-출발지와 달을 주면 **스카이스캐너가 고른 도시**의 그 달 지표 가격과 평소 가격을 싼 순으로 준다 (스카이스캐너 웹 첫 화면의 "더 저렴한 항공권" 카드가 쓰는 요청과 같다). 도시 최대 약 200곳의 최저가를 훑는 `explore` 와 달리 스카이스캐너가 고른 도시만 오고, 도시마다 평소보다 얼마 싼지를 함께 준다.
+출발지와 달을 주면 **스카이스캐너가 고른 도시**의 그 달 지표 가격과 평소 가격을 싼 순으로 준다 (스카이스캐너 웹 첫 화면의 "더 저렴한 항공권" 카드가 쓰는 요청과 같다). 도시 최대 약 200곳의 최저가를 훑는 `search destinations` 와 달리 스카이스캐너가 고른 도시만 오고, 도시마다 평소보다 얼마 싼지를 함께 준다.
 
 | 인자·옵션 | 넣을 수 있는 값 |
 | --- | --- |
@@ -228,9 +228,9 @@ baenggipyo skyscanner explore SEL --month 2027-01 --round-trip --theme beach --m
 
 - **페이지 칸**: `limit` 은 `--limit` 이다. 스카이스캐너는 청한 수보다 적게 줘도 더 청하면 더 준다 (서울 2027-01 왕복은 `--limit 6` 에 4곳, `--limit 12` 에 10곳이 왔다, 2026-12-19). 그래서 받은 수와 상관없이 다 받았는지 알 수 없어 `total`·`has_more` 는 늘 `null` 이다. `[일부]` 안내는 없고, 스카이스캐너가 고른 도시만 온다는 사실은 아래 `[참고]` 안내가 알린다.
 - **가장 싼 도시 목록이 아니다.** 스카이스캐너가 고른 도시만 오고 baenggipyo 는 그것을 싼 순으로 세운다 (웹 스크립트도 그렇게 세운다, 2026-12-12). 서울 2027-01 왕복에 6곳을 청하면 도쿄·후쿠오카·다낭·나트랑·제주가 왔는데, 50곳을 청해 받은 34곳 가운데 싼 다섯은 제주·부산·칭다오·상하이·다카마쓰였다 (2026-12-12).
-  그래서 도시가 하나라도 있으면 `notes` 한 줄로 지표 가격이라 날짜가 없다는 것과 더 싼 도시가 빠져 있을 수 있다는 것을 함께 알린다. `--limit` 을 늘리면 더 많은 도시가 올 수 있고(최대 50, 이미 50 이면 이 말은 붙지 않는다), 더 많은 도시(출발지마다 최대 약 200곳)의 최저가는 `explore` 로 본다.
-  `deals` 는 기본이 왕복이고 `explore` 는 기본이 편도라, 왕복으로 본 `deals` 와 견주려면 `explore` 에 `--round-trip` 을 주고 직항이면 `--direct` 도 준다. `explore` 는 `--month` 를 주지 않으면 언제든(약 1년)이라 같은 달 `--month` 도 준다 (`notes` 도 그렇게 알린다).
-- 지표 가격은 `explore` 의 최저가와 다를 수 있다 (2026-12-12 서울 2027-01 왕복을 같은 때 견주니 같은 도시 31곳 중 26곳은 같고 5곳이 달랐다. 호치민시티는 `deals` 325,035원·`explore` 310,903원, 푸꿕은 298,904원·300,292원). 그래서 필드 이름이 `min_price…` 가 아니라 `indicative_price…` 다.
+  그래서 도시가 하나라도 있으면 `notes` 한 줄로 지표 가격이라 날짜가 없다는 것과 더 싼 도시가 빠져 있을 수 있다는 것을 함께 알린다. `--limit` 을 늘리면 더 많은 도시가 올 수 있고(최대 50, 이미 50 이면 이 말은 붙지 않는다), 더 많은 도시(출발지마다 최대 약 200곳)의 최저가는 `search destinations` 로 본다.
+  `deals` 는 기본이 왕복이고 `search destinations` 는 기본이 편도라, 왕복으로 본 `deals` 와 견주려면 `search destinations` 에 `--round-trip` 을 주고 직항이면 `--direct` 도 준다. `search destinations` 는 `--month` 를 주지 않으면 언제든(약 1년)이라 같은 달 `--month` 도 준다 (`notes` 도 그렇게 알린다).
+- 지표 가격은 `search destinations` 의 최저가와 다를 수 있다 (2026-12-12 서울 2027-01 왕복을 같은 때 견주니 같은 도시 31곳 중 26곳은 같고 5곳이 달랐다. 호치민시티는 `deals` 325,035원·`search destinations` 310,903원, 푸꿕은 298,904원·300,292원). 그래서 필드 이름이 `min_price…` 가 아니라 `indicative_price…` 다.
 - 지표 가격(추정가)이고 날짜를 주지 않는다. 편도면 고른 도시를 `calendar`(같은 달 `--month`)로 날짜를 찾은 뒤 `search flights` 로 실제 가격을 확인한다. `calendar` 는 편도만 되고 직항 거르기가 없어서, 왕복이거나 `--direct` 면 그 달 날짜로 `search flights` 를 하고 직항이면 `--direct` 를 준다 (`notes` 의 한 줄이 조건에 맞게 이렇게 알린다).
 - `--limit` 은 스카이스캐너에 청하는 수이고 받는 수는 그보다 적을 수 있다 (6 → 4~5곳, 인천 편도 `--direct --limit 30` → 21곳, 50 → 34곳). 국내 도시(제주)도 온다. 공항 출발(`ICN`)과 도시 출발(`SEL`·`청주`) 모두 된다.
 - `cheaper_than_usual_per_adult_krw` 가 없으면 평소와 같거나 비싸거나 평소 가격을 모르는 도시다. 예 (2026-12-12 서울 2027-01 왕복): 제주 54,597원 / 평소 63,466원 (8,869원 쌈), 도쿄 319,522 / 327,624 (8,102원 쌈), 나트랑 319,895 / 420,251 (100,356원 쌈).
